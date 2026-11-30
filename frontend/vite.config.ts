@@ -22,6 +22,8 @@ export default defineConfig({
             { name: "react", test: /node_modules[\\/](react|react-dom|scheduler|react-router)[\\/]/ },
             { name: "data", test: /node_modules[\\/](@tanstack|zod|react-hook-form|@hookform)[\\/]/ },
             { name: "icons", test: /node_modules[\\/]lucide-react[\\/]/ },
+            // Recharts and its dependencies, loaded only when a result is charted.
+            { name: "charts", test: /node_modules[\\/](recharts|d3-[a-z-]+|victory-vendor|internmap|decimal\.js-light|eventemitter3|es-toolkit|immer|reselect|@reduxjs|redux|react-redux)[\\/]/ },
           ],
         },
       },

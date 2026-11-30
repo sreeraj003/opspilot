@@ -47,6 +47,8 @@ def test_all_application_models_share_one_metadata() -> None:
         "sql_execution_events",
         "ai_answer_records",
         "ai_answer_events",
+        "ai_visualizations",
+        "ai_visualization_events",
     }
 
 

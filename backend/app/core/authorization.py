@@ -79,6 +79,8 @@ class Permission(StrEnum):
     AI_SQL_RESULT_EXPORT = "ai.sql.result.export"
     # Module 13: business answers generated from own execution results.
     AI_ANSWER_GENERATE = "ai.answer.generate"
+    # Module 15: visualizations of own execution results.
+    AI_VISUALIZATION_USE = "ai.visualization.use"
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,6 +273,14 @@ SYSTEM_PERMISSIONS: tuple[SystemPermissionDefinition, ...] = (
         "Generate business answers",
         "Generate, regenerate and read AI business answers for own query results (uses provider tokens; the "
         "result is re-authorized with current data permissions every time).",
+        True,
+    ),
+    # Charts show result values, so they also need ai.sql.execute; drill-downs run the full query pipeline again.
+    SystemPermissionDefinition(
+        Permission.AI_VISUALIZATION_USE,
+        "Use visualizations",
+        "Generate, save, change and delete charts of own query results and start drill-down questions (charts are "
+        "built only from results re-authorized with current data permissions).",
         True,
     ),
 )

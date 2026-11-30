@@ -6,6 +6,7 @@ seen by ``alembic revision --autogenerate``.
 
 from app.models.ai_answer import AIAnswerEvent, AIAnswerRecord
 from app.models.ai_usage import AIUsageRecord
+from app.models.ai_visualization import AIVisualization, AIVisualizationEvent
 from app.models.application_setting import ApplicationSetting
 from app.models.auth_event import AuthEvent
 from app.models.business_term import BusinessTerm, QuestionUnderstandingEvent
@@ -37,6 +38,8 @@ __all__ = [
     "AIAnswerEvent",
     "AIAnswerRecord",
     "AIUsageRecord",
+    "AIVisualization",
+    "AIVisualizationEvent",
     "ApplicationSetting",
     "AuthEvent",
     "AuthorizationState",

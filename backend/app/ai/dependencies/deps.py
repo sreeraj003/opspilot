@@ -21,6 +21,7 @@ from app.ai.sql_security.services.validation_service import SQLSecurityValidatio
 from app.ai.understanding.services.terminology_service import TerminologyService
 from app.ai.understanding.services.timezone_service import BusinessTimezoneService
 from app.ai.understanding.services.understanding_service import QuestionUnderstandingService
+from app.ai.visualizations.services.visualization_service import VisualizationService
 from app.authorization.engine import AuthorizationEngine
 from app.api.deps import AuthorizationEngineDep, ConnectorServiceDep, DbSessionDep, SchemaRegistryServiceDep, SettingsDep
 
@@ -162,3 +163,21 @@ def get_answer_generation_service(
 
 
 AnswerGenerationServiceDep = Annotated[AnswerGenerationService, Depends(get_answer_generation_service)]
+
+
+# --- Visualizations (Module 15) --------------------------------------------------------------------------
+
+
+def get_visualization_service(
+    session: DbSessionDep,
+    settings: SettingsDep,
+    executions: QueryExecutionServiceDep,
+    terminology: TerminologyServiceDep,
+    engine: AuthorizationEngineDep,
+) -> VisualizationService:
+    """Module 12's execution service (delivery re-authorization) and Module 04's engine (drill-down checks)."""
+    return VisualizationService(session, settings=settings, executions=executions, terminology=terminology,
+                                engine=engine)
+
+
+VisualizationServiceDep = Annotated[VisualizationService, Depends(get_visualization_service)]

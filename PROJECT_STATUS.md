@@ -2,13 +2,114 @@
 
 ## Current module
 
-**Module 13: AI answer generation and business insights.** Implemented and verified on 2026-11-30.
-Awaiting the project owner's review. Module 14 has not been started.
+**Module 15: Analytics visualization and interactive charts.** Implemented and verified on 2026-11-30.
+Awaiting the project owner's review. Module 16 has not been started.
 
-Built on `main` with Modules 01 to 12 merged. Modules 01 to 12 keep their behaviour. Changes to earlier modules are
-additive: Module 12's `QueryExecutionService` gains read-only helpers (`own_record`, `stored_metadata`,
-`authorize_access`) used to load and re-authorize a result for an answer; Module 04 gains the `ai.answer.generate`
-system permission. Earlier records are kept below.
+Built on `main` with Modules 01 to 13 merged. **Module 14 (chat interface) is not on `main`**, so, as the project
+owner chose, charts, drill-down and saved visualizations attach to the existing execution result view; the
+`VisualizationPanel` takes only a delivered result, so Module 14's chat can embed it later. Changes to earlier modules
+are additive or consolidating: Module 04 gains the `ai.visualization.use` system permission; Module 13's answer panel no
+longer draws its own chart (`AnswerChart` and `chartData` are removed, charts now live in one place); the UI kit's
+`Dialog` gains a `full` size and the design tokens gain an 8-slot chart palette. Earlier records are kept below.
+
+## Module 15: what was implemented
+
+References: [docs/VISUALIZATION.md](docs/VISUALIZATION.md), ARCHITECTURE.md section 15, README "Charts".
+
+**Charts come from the delivered result.** The backend recommends configurations with fixed rules (no AI call); a
+configuration names columns and presentation choices only, and the browser plots the rows Module 12 delivered.
+
+- **Package** `backend/app/ai/visualizations/`: `schemas/` (strict `VisualizationConfig` discriminated by
+  `chart_type`, one model per chart type; API views), `services/` (result context, deterministic recommendation,
+  drill-down, `VisualizationService`), `generators/` (configuration builder, chart-type switch, server-side
+  canonicalisation), `validators/` (label safety, configuration validation against the result), `formatters/`
+  (company currency, locale, timezone per column), `policies/` (limits); tests in `backend/tests/visualizations/`.
+- **`VisualizationService.generate_visualizations(execution_id, user_id)`**: permission and ownership checks, Module 12
+  result with re-authorized delivery, integrity check, expiry, Module 13 column classification, recommendation,
+  configuration building, validation, audit.
+- **Chart types**: bar (vertical and horizontal), line, area, pie, donut, scatter (with a no-causation note), composed
+  (bars and lines on one axis), data table and KPI cards. Measures on different scales get separate charts, never a
+  second axis.
+- **Interactions** (frontend): tooltips with exact formatted values, legend series toggles, chart-type switch among the
+  server's suitable alternatives, sorting, category and date-range filters (labelled local; they never query), chart
+  or table view, fullscreen, responsive layout, save and update.
+- **Drill-down**: a selection becomes a new `BusinessIntent` (period → time range, category → filter, optional
+  permitted breakdown), re-authorized with Module 09 and stored; the SQL generation page then generates SQL for it,
+  which must pass validation and get a new approval. Approvals are never reused.
+- **Limits**: points, categories, pie slices, series, labels, configuration size, saved count, rate limit; partial
+  results are marked on every configuration.
+- **Saved visualizations**: `ai_visualizations` stores the configuration only; opening one re-checks access and
+  withholds it if permissions changed or the result expired.
+
+### Tables
+
+`ai_visualizations`, `ai_visualization_events`.
+
+### Migrations
+
+`0012_create_visualization_tables` (`2026_11_30_0012_create_visualization_tables.py`): both tables with checks,
+foreign keys and indexes; a trigger that keeps a saved visualization's references fixed and an append-only trigger on
+events; inserts `ai.visualization.use`, grants it to Administrator and bumps the authorization revision. `downgrade()`
+removes all of this.
+
+### API endpoints (under `/api/v1/ai`)
+
+`POST /visualizations/generate`; `GET /visualizations/{id}`; `GET /executions/{execution_id}/visualizations`;
+`POST /visualizations`; `PATCH /visualizations/{id}`; `DELETE /visualizations/{id}`;
+`POST /visualizations/drilldown/options`; `POST /visualizations/drilldown`. All authenticated, require
+`ai.visualization.use` and `ai.sql.execute`, own executions only, audited and `no-store`; generate and drill-down are
+rate limited per user.
+
+### New configuration and dependencies
+
+New settings, in `.env.example` and `docker-compose.yml`: `AI_VIZ_MAX_CHART_POINTS` (500), `AI_VIZ_MAX_CATEGORIES`
+(50), `AI_VIZ_MAX_PIE_CATEGORIES` (8), `AI_VIZ_MAX_SERIES` (6), `AI_VIZ_TABLE_PAGE_SIZE` (50),
+`AI_VIZ_MAX_LABEL_LENGTH` (60), `AI_VIZ_MAX_CONFIG_BYTES` (32768), `AI_VIZ_MAX_SAVED_PER_EXECUTION` (20),
+`AI_VIZ_RATE_LIMIT_PER_USER` (30/min). No new dependencies (Recharts 3.11.3 was added in Module 13); the Vite build
+puts Recharts in its own `charts` chunk.
+
+### Commands executed and results (Module 15)
+
+| Command | Result |
+| --- | --- |
+| `pytest -q` with `TEST_DATABASE_URL` (PostgreSQL 16) | **1255 passed, 1 skipped** (1184 before; 71 added; the skip is the opt-in live AI test) |
+| `pytest -q tests/visualizations tests/database` | **144 passed** (47 unit tests for recommendation and validation; 24 PostgreSQL API tests; database tests) |
+| `alembic upgrade head`, `alembic check`, `alembic downgrade -1`, `alembic upgrade head` | OK (`0011 → 0012`, no drift, back to `0011`, up again; also covered by `tests/database/test_migrations.py`) |
+| `npx vitest run` | **296 passed** in 39 files (277 before; 22 added, 3 answer chart tests moved) |
+| `npx tsc -b` | OK, no errors |
+| `npm run lint` | OK, 0 errors, 0 warnings |
+| `npm run build` | OK (Recharts in a separate `charts` chunk, loaded only when a result is charted) |
+
+Earlier tests updated (not weakened): migration head, revision chain, file list, downgrade steps, authorization
+revisions and the `ai.%` permission set for 0012, with a new structure check that visualization tables hold no rows,
+SQL or credentials; table conventions for the new tables. In the frontend, the answer panel's chart tests moved to the
+visualization tests, and one answer loading test now answers the follow-up detail request it makes and waits for the
+settled view (it passed only by timing before).
+
+**Backend tests added**: recommendation rules (empty, table fallback, KPI, line, composed, different scales, bar
+orientation, donut conditions, scatter, partial results, limits), configuration validation (unknown and withheld
+columns, labels with markup or code, formats, unsuitable charts, hidden series, KPI values, filters, metadata,
+size), and API tests: generation, line, KPI, empty, truncated, table fallback, client rows rejected, failed, unknown
+and expired executions, integrity tampering, permissions and ownership, withheld columns, permission change, export
+flag, save, update and delete, save validation, answer link, save limit, rate limit, de-DE/EUR formatting, category
+drill-down through new SQL generation and a new approval, time drill-down, invalid selections and code-like values.
+
+**Frontend tests added**: chart data (gaps not zeros, local filters and sorting, point cap, chart-type switching,
+fixed palette), formatting (no assumed currency, locale and currency, percentage points, exact decimals), and panel
+tests: execution id only, permission and ownership gating, table view, local category filter with no request,
+chart-type switch, legend toggles, KPI and partial-result notices, empty state, server errors, more views, save sends
+no rows, open, update and delete saved, withheld saved visualization, and drill-down to SQL generation.
+
+### Known limitations (Module 15)
+
+- Module 14 (chat) is not on `main`; charts appear in the execution result view. The chat can embed
+  `VisualizationPanel` for an execution.
+- Chart-type switching and local filters are previewed in the browser; the server re-validates the configuration on
+  save.
+- Saved visualizations are per user; there is no sharing or dashboard builder (out of scope).
+- Like answers, a saved visualization is withheld whenever the authorization revision changes (Module 12 fingerprint).
+- Drill-down supports one selection on a time or category column; breakdowns are limited to permitted string or
+  boolean columns of related tables.
 
 ## Module 13: what was implemented
 

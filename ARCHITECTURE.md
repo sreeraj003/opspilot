@@ -1154,9 +1154,56 @@ changed.
 The execution result view has a **Business answer** panel (`features/answers/`): generate, loading and error states,
 direct answer, summary, findings, metrics, comparisons, trends, rankings, distributions, caveats, limitations,
 confidence and validation badges, a Recharts chart of the delivered rows (loaded on demand), Copy answer, Regenerate,
-View source query (only with SQL visibility) and View results.
+View source query (only with SQL visibility) and View results. Charts of the result are drawn by Module 15 (section 15).
 
-## 15. Planned modular backend architecture
+## 15. Analytics visualization and interactive charts (Module 15)
+
+The full guide (rules, configuration, limits, drill-down, API, examples) is [docs/VISUALIZATION.md](docs/VISUALIZATION.md).
+This section covers the design.
+
+### 15.1 Boundary
+
+`VisualizationService.generate_visualizations(execution_id, user_id)` takes an execution id only and loads the result
+through Module 12's `QueryExecutionService.result()`, so delivery is re-authorized and failed, withheld, expired or
+inconsistent results are refused. Recommendation is deterministic (no model call). A configuration names delivered
+columns and presentation choices and carries no rows; the browser draws it from the rows Module 12 delivered for the
+same execution.
+
+### 15.2 Layers
+
+```
+app/ai/visualizations/
+  schemas/      strict VisualizationConfig (one model per chart type, discriminated by chart_type), API views
+  services/     result context, recommendation rules, drill-down intent builder, VisualizationService
+  generators/   configuration builder, chart-type switch, canonicalisation of client configurations
+  validators/   label safety, configuration validation against the actual result
+  formatters/   per-column formats from the company currency, locale and timezone (reuses Module 13)
+  policies/     limits
+```
+
+### 15.3 Trust model
+
+The browser's configuration is untrusted: on save the server rebuilds formatting, metadata, KPI values and
+alternatives from the result and validates columns, chart suitability, labels and size. Local filters and sorting run
+on delivered rows only and are never used for authorization. Drill-down builds a new `BusinessIntent`, re-authorizes
+its references with Module 09 and stores it; the user then sends it through Module 10 generation and Module 11
+validation for a new approval. There is one value axis per chart; measures on different scales are separate charts.
+
+### 15.4 Persistence and audit
+
+`ai_visualizations` holds saved configurations with result and query hashes (no rows or SQL); a trigger keeps their
+references fixed. `ai_visualization_events` is append-only and records chart types, counts and error categories
+only. Opening a saved visualization re-checks execution access and withholds it if permissions changed.
+
+### 15.5 Frontend
+
+`features/visualizations/` renders Recharts components (bar, line, area, composed, pie, donut, scatter), KPI cards and
+a paged table from the delivered rows, with an 8-slot categorical palette in fixed order. `VisualizationPanel` sits in
+the execution result view (own delivered results, `ai.visualization.use` and `ai.sql.execute`) and takes only a
+delivered result, which is the hook for Module 14's chat. `DrillDownDialog` creates the follow-up intent and opens SQL
+generation with it. Recharts loads in its own chunk only when a result is charted.
+
+## 16. Planned modular backend architecture
 
 The backend is a modular monolith. Each business module adds its own routes, schemas, services and models in
 the existing layers:
@@ -1192,7 +1239,7 @@ Planned modules (subject to the project owner's sequencing):
 Rules for every module: route handlers stay thin, logic lives in services, persistence lives in repositories,
 dependencies are injected through `app/api/deps.py`, and no module imports another module's routes.
 
-## 16. SQL security execution pipeline
+## 17. SQL security execution pipeline
 
 Generated SQL is untrusted input. Before anything reaches the company API it passes a pipeline that is
 independent of the LLM and cannot be skipped:
