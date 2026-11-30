@@ -1109,7 +1109,54 @@ approval), server-reported status, results table with paging, partial-result and
 details and executed SQL. **Query executions** lists history with status and date filters (and a scope selector for
 auditors) and links to the detail page.
 
-## 14. Planned modular backend architecture
+## 14. Answer generation and business insights (Module 13)
+
+The full guide (pipeline, `BusinessAnswer`, calculation, validation and insight rules, API, examples) is
+[docs/ANSWER_GENERATION.md](docs/ANSWER_GENERATION.md). This section covers the design.
+
+### 14.1 Boundary
+
+`AnswerGenerationService.generate_answer(execution_id, requesting_user_id)` takes an execution id only. It loads the
+result through Module 12's `QueryExecutionService.result()`, so delivery is re-authorized with the Module 11
+evaluation, and refuses failed, withheld, expired or inconsistent results. Client-supplied rows are rejected by the
+request model. The model is called through Module 08's `LLMService`; the Module 09 intent and business terms provide
+the question's meaning.
+
+### 14.2 Layers
+
+```
+app/ai/answers/
+  schemas/      BusinessAnswer and sub-models, strict LLM output, API views
+  services/     result context and integrity, calculations (Decimal), formatting preferences, terms, fallback text,
+                AnswerGenerationService (orchestration, persistence, audit)
+  insights/     deterministic facts, metrics, comparisons, trends, rankings, distributions, chart suggestion
+  validators/   sufficiency and limitations, number extraction, factual claim validator
+  prompts/      versioned prompt (answer-generation-v1)
+  formatters/   locale, currency and timezone display text
+```
+
+### 14.3 Trust model
+
+Numbers come only from the result and the calculation engine. The model receives numbered facts and writes text; the
+independent validator checks every number, percentage, direction, ranking, reference and forbidden claim (causes,
+significance, completeness on partial data, withheld columns, code) against the facts. Rejected claims trigger one
+regeneration with feedback, then a backend-written answer. Confidence is computed, not asked of the model.
+
+### 14.4 Persistence and audit
+
+`ai_answer_records` stores the validated answer with hashes, counts, provider, prompt version and latency, and is
+immutable by trigger. `ai_answer_events` is append-only (generated, regenerated, rejected, withheld) and holds no
+answer text, values, SQL or prompts. Reading an answer re-checks execution access and withholds it if permissions
+changed.
+
+### 14.5 Frontend
+
+The execution result view has a **Business answer** panel (`features/answers/`): generate, loading and error states,
+direct answer, summary, findings, metrics, comparisons, trends, rankings, distributions, caveats, limitations,
+confidence and validation badges, a Recharts chart of the delivered rows (loaded on demand), Copy answer, Regenerate,
+View source query (only with SQL visibility) and View results.
+
+## 15. Planned modular backend architecture
 
 The backend is a modular monolith. Each business module adds its own routes, schemas, services and models in
 the existing layers:
@@ -1139,12 +1186,13 @@ Planned modules (subject to the project owner's sequencing):
 | SQL generation | **Implemented (Module 10, section 11)** |
 | SQL security guard | **Implemented (Module 11, section 12)** |
 | Query execution and result delivery | **Implemented (Module 12, section 13)** |
-| Conversations and answers | Chat history, natural-language answers, charts (Recharts) |
+| Answer generation and insights | **Implemented (Module 13, section 14)** |
+| Conversations | Chat history |
 
 Rules for every module: route handlers stay thin, logic lives in services, persistence lives in repositories,
 dependencies are injected through `app/api/deps.py`, and no module imports another module's routes.
 
-## 15. SQL security execution pipeline
+## 16. SQL security execution pipeline
 
 Generated SQL is untrusted input. Before anything reaches the company API it passes a pipeline that is
 independent of the LLM and cannot be skipped:

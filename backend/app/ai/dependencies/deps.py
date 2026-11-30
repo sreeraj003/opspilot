@@ -10,6 +10,7 @@ from typing import Annotated
 import httpx
 from fastapi import Depends, Request
 
+from app.ai.answers.services.answer_service import AnswerGenerationService
 from app.ai.config.provider_config import ProviderConfigService
 from app.ai.query_execution.services.execution_service import QueryExecutionService
 from app.ai.services.llm_service import LLMService
@@ -144,3 +145,20 @@ def get_query_execution_service(
 
 
 QueryExecutionServiceDep = Annotated[QueryExecutionService, Depends(get_query_execution_service)]
+
+
+# --- Answer generation (Module 13) ----------------------------------------------------------------------
+
+
+def get_answer_generation_service(
+    session: DbSessionDep,
+    settings: SettingsDep,
+    llm: LLMServiceDep,
+    executions: QueryExecutionServiceDep,
+    terminology: TerminologyServiceDep,
+) -> AnswerGenerationService:
+    """Module 12's execution service (delivery re-authorization), Module 08's LLM service, on the request's session."""
+    return AnswerGenerationService(session, settings=settings, llm=llm, executions=executions, terminology=terminology)
+
+
+AnswerGenerationServiceDep = Annotated[AnswerGenerationService, Depends(get_answer_generation_service)]

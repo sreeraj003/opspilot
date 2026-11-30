@@ -9,6 +9,7 @@ from fastapi import APIRouter
 from app.api.routes import (
     access,
     ai,
+    answers,
     auth,
     business_terms,
     connectors,
@@ -46,6 +47,7 @@ api_v1_router.include_router(business_terms.router)
 api_v1_router.include_router(sql_generation.router)
 api_v1_router.include_router(sql_security.router)
 api_v1_router.include_router(query_execution.router)
+api_v1_router.include_router(answers.router)
 
 api_router = APIRouter()
 api_router.include_router(system.router)

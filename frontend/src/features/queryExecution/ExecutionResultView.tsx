@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { StatusIndicator } from "@/components/ui/StatusIndicator";
 import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from "@/components/ui/Table";
+import { AnswerPanel } from "@/features/answers/AnswerPanel";
 import { usePermissions } from "@/features/permissions/permissionsContext";
 import { Pagination } from "@/features/rbac/components";
 import { SqlCode } from "@/features/sqlGeneration/SqlCode";
@@ -105,6 +106,7 @@ export function ExecutionResultView({ result }: { result: QueryExecutionResult }
   const status = EXECUTION_STATUS[result.status];
   const delivered = result.status === "succeeded" && result.delivery === "delivered";
   const inFlight = result.status === "pending" || result.status === "running";
+  const resultsAnchor = `execution-result-${result.execution_id}`;
   return (
     <div className="space-y-4" aria-label="Execution result" role="region">
       <div className="flex flex-wrap items-center gap-2">
@@ -145,7 +147,15 @@ export function ExecutionResultView({ result }: { result: QueryExecutionResult }
         </Alert>
       )}
 
-      {delivered && <ResultTable result={result} />}
+      {delivered && (
+        <div id={resultsAnchor} tabIndex={-1} className="scroll-mt-4">
+          <ResultTable result={result} />
+        </div>
+      )}
+
+      {delivered && result.is_own && hasPermission("ai.answer.generate") && hasPermission("ai.sql.execute") && (
+        <AnswerPanel result={result} resultsAnchor={resultsAnchor} />
+      )}
 
       {delivered && result.can_export && hasPermission("ai.sql.result.export") && <ExportButton executionId={result.execution_id} />}
 

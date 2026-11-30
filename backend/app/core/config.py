@@ -266,6 +266,23 @@ class Settings(BaseSettings):
     # How long normalised result rows are kept for the requesting user; metadata and audit stay.
     ai_sql_exec_result_retention_minutes: int = Field(default=60, ge=1, le=10080)
 
+    # --- Answer generation (Module 13). See docs/ANSWER_GENERATION.md. -------------------------
+    # Answer generations and regenerations each user may request per minute.
+    ai_answer_rate_limit_per_user: int = Field(default=10, ge=1, le=1000)
+    # Extra model requests when an answer fails factual validation (0 or 1 per the module rules).
+    ai_answer_max_corrections: int = Field(default=1, ge=0, le=1)
+    # Manual regenerations allowed for one execution's answers.
+    ai_answer_max_manual_regenerations: int = Field(default=3, ge=0, le=10)
+    # Output token ceiling for one answer (still capped by AI_MAX_OUTPUT_TOKENS).
+    ai_answer_max_output_tokens: int = Field(default=1500, ge=256, le=32768)
+    # Most result rows sent to the model; facts are always computed from every delivered row.
+    ai_answer_max_context_rows: int = Field(default=50, ge=1, le=500)
+    # Company display conventions, used when the application settings "business.currency" and
+    # "business.locale" are not set. The currency is an ISO 4217 code; empty means "not configured"
+    # (amounts are shown without a currency). The locale is a BCP 47 tag such as en-US or de-DE.
+    business_currency: str = ""
+    business_locale: str = "en-US"
+
     @field_validator(
         "database_url",
         "secret_key",
@@ -373,6 +390,28 @@ class Settings(BaseSettings):
 
         value = value.strip()
         problem = timezone_problem(value)
+        if problem is not None:
+            raise ValueError(problem)
+        return value
+
+    @field_validator("business_currency")
+    @classmethod
+    def _validate_business_currency(cls, value: str) -> str:
+        from app.core.business_formatting import currency_problem
+
+        value = value.strip().upper()
+        problem = currency_problem(value) if value else None
+        if problem is not None:
+            raise ValueError(problem)
+        return value
+
+    @field_validator("business_locale")
+    @classmethod
+    def _validate_business_locale(cls, value: str) -> str:
+        from app.core.business_formatting import locale_problem
+
+        value = value.strip()
+        problem = locale_problem(value)
         if problem is not None:
             raise ValueError(problem)
         return value

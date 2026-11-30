@@ -45,6 +45,8 @@ def test_all_application_models_share_one_metadata() -> None:
         "sql_query_result_metadata",
         "sql_query_result_payloads",
         "sql_execution_events",
+        "ai_answer_records",
+        "ai_answer_events",
     }
 
 

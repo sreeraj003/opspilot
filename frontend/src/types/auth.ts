@@ -49,7 +49,9 @@ export type SystemPermission =
   | "business_term.manage"
   | "ai.sql.generate"
   | "ai.sql.validate"
-  | "ai.sql.security.audit";
+  | "ai.sql.security.audit"
+  | "ai.sql.execute"
+  | "ai.answer.generate";
 
 export type Permission = SystemPermission | (string & {});
 
