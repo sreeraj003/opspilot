@@ -16,3 +16,7 @@ export const AIProviderPage = lazy(() => import("@/pages/AIProviderPage").then((
 export const BusinessTermsPage = lazy(() => import("@/pages/BusinessTermsPage").then((m) => ({ default: m.BusinessTermsPage })));
 export const QuestionPreviewPage = lazy(() => import("@/pages/QuestionPreviewPage").then((m) => ({ default: m.QuestionPreviewPage })));
 export const SqlGenerationPage = lazy(() => import("@/pages/SqlGenerationPage").then((m) => ({ default: m.SqlGenerationPage })));
+export const QueryExecutionsPage = lazy(() => import("@/pages/QueryExecutionsPage").then((m) => ({ default: m.QueryExecutionsPage })));
+export const QueryExecutionDetailPage = lazy(() =>
+  import("@/pages/QueryExecutionDetailPage").then((m) => ({ default: m.QueryExecutionDetailPage })),
+);

@@ -8,10 +8,10 @@ language based on the real results.
 Each company installs and runs its **own independent copy** of OpsPilot AI. It is not a multi-tenant SaaS
 product, and it never connects directly to the company's business database.
 
-> **Status:** Modules 01 to 11 are implemented: foundation, application database, authentication, roles and
+> **Status:** Modules 01 to 12 are implemented: foundation, application database, authentication, roles and
 > permissions, the frontend design system, the schema registry, the company GET API connector, the AI provider
-> layer, question understanding, SQL generation and the SQL security guard. Running approved queries and the chat
-> interface arrive in later modules. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
+> layer, question understanding, SQL generation, the SQL security guard and query execution. The chat interface
+> and natural-language answers arrive in later modules. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Architecture overview
 
@@ -439,7 +439,7 @@ allows exactly one read-only SELECT, checks every table, column, join and functi
 allowlist, re-checks your current permissions, applies your row restrictions to every part of the query, enforces
 complexity and row limits, and either rejects it with a safe reason or approves the **exact** rewritten SQL. An
 approval is single use, bound to you, the connector, the schema version and your permissions, and expires after
-five minutes. Nothing executes yet: there is no execute button or endpoint.
+five minutes. Running an approval is the next step (below).
 
 | Endpoint (under `/api/v1`) | Permission | Purpose |
 | --- | --- | --- |
@@ -450,6 +450,26 @@ five minutes. Nothing executes yet: there is no execute button or endpoint.
 | `POST /ai/sql/approvals/{id}/revoke` | `ai.sql.validate` | Revoke an unused approval |
 
 Rules, row-level security, limits, approval lifecycle and limitations: [docs/SQL_SECURITY.md](docs/SQL_SECURITY.md).
+
+## Query execution
+
+An approved query runs only through its approval: **Run query** in the Security validation panel (permission
+`ai.sql.execute`) sends the approval id, never SQL. The guard re-checks and consumes the approval, the company GET API
+connector sends it once, and the answer is validated and normalized with exact numbers and dates. Columns the approved
+query did not select are removed, truncation is always shown, and your permissions are checked again every time the
+result is opened. If the connection is lost after sending, the execution is marked **Outcome unknown** and is never
+retried automatically. **Query executions** lists your history.
+
+| Endpoint (under `/api/v1/ai/sql`) | Permission | Purpose |
+| --- | --- | --- |
+| `POST /approvals/{id}/execute` | `ai.sql.execute` | Run an approval once |
+| `GET /executions` | `ai.sql.execute` | History (auditors with `ai.sql.execution.read_all` can view all users) |
+| `GET /executions/{id}` | `ai.sql.execute` | Status and result |
+| `GET /executions/{id}/metadata` | `ai.sql.execute` | Columns, counts, truncation |
+| `GET /executions/{id}/export` | `ai.sql.result.export` | CSV export |
+
+Lifecycle, limits, normalization and the contract the company API must meet:
+[docs/QUERY_EXECUTION.md](docs/QUERY_EXECUTION.md).
 
 ## Application database
 

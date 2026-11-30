@@ -2,13 +2,111 @@
 
 ## Current module
 
-**Module 11: SQL security and execution guard.** Implemented and verified on 2026-11-27.
-Awaiting the project owner's review. Module 12 has not been started.
+**Module 12: Query execution, result validation and data normalization.** Implemented and verified on 2026-11-30.
+Awaiting the project owner's review. Module 13 has not been started.
 
-Built on `main` with Modules 01 to 10 merged. Modules 01 to 10 keep their behaviour. The only changes to earlier
-modules are additive: Module 07's trusted request gains a second permitted issuer (`sql_security_guard`) with
-approval-binding fields, and `ConnectorService.execute` claims a guard approval once before sending. Earlier records
-are kept below.
+Built on `main` with Modules 01 to 11 merged. Modules 01 to 11 keep their behaviour. Changes to earlier modules are
+additive: Module 07's connector reports whether a failed request may have been sent (`outcome_uncertain`), can parse
+numbers exactly, keeps envelope metadata, accepts tighter per-call limits and sends `X-OpsPilot-Execution-Id` for
+guard requests; Module 11 reports `execution_available` for usable approvals and an export decision; Module 09's
+permission view can evaluate export. Earlier records are kept below.
+
+## Module 12: what was implemented
+
+References: [docs/QUERY_EXECUTION.md](docs/QUERY_EXECUTION.md), ARCHITECTURE.md section 13, README "Query execution".
+
+**Only approvals execute.** The single execute endpoint takes an approval id and no body. SQL from the client or the
+LLM is never executed.
+
+- **Package** `backend/app/ai/query_execution/`: `policies/`, `adapters/`, `validators/`, `normalizers/`,
+  `repositories/`, `services/`, `schemas/`; tests in `backend/tests/query_execution/`.
+- **`QueryExecutionService.execute_approved_query(approval_id, requesting_user_id)`**: ownership check, per-user
+  advisory lock, stale sweep and concurrency limit, connector pre-check, `SQLExecutionGuard` (re-validate, consume,
+  seal), Module 07 dispatch (claim once, HTTPX) with no database transaction open, validation, normalization,
+  storage, delivery.
+- **Single use and concurrency**: guard row lock, conditional consume/claim, partial unique index (one dispatched
+  execution per approval), forward-only status trigger. Parallel requests for one approval run it once.
+- **Uncertain outcomes**: `timed_out` or `outcome_unknown` when the request may have been sent; never retried; the
+  execution id is the correlation id shared with the company API.
+- **Validation and normalization**: exact `Decimal` parsing, consistent row shape, value kinds, sizes, nesting and
+  control characters; only the approved projection is returned (extra columns withheld and counted); safe integers
+  as numbers, large integers and decimals as exact strings, ISO dates, UTC datetimes; declared or inferred column
+  types.
+- **Limits**: duration, response bytes, rows, columns, cell length, nesting, normalized size, concurrency, rate and
+  retention. Truncation always flagged with reasons; `limit_reached` when the query's own LIMIT was hit.
+- **Delivery**: rows only for the requester; every read re-checks permissions with the Module 11 evaluation and
+  withholds and deletes rows when anything changed; restricted view for auditors; SQL shown only with SQL view;
+  results expire.
+- **Export**: CSV with `ai.sql.result.export` and per-column export decision; formula injection neutralised;
+  truncation header.
+- **Audit**: append-only `sql_execution_events` with ids, hashes, counts and categories; no SQL, rows or secrets.
+- **Frontend**: Query execution panel (Run query, status, results table with paging, empty state, partial result,
+  withheld columns, Export CSV, details, executed SQL), Query executions history page (status and date filters,
+  auditor scope) and execution detail page.
+
+### Tables
+
+`sql_execution_records`, `sql_query_result_metadata`, `sql_query_result_payloads`, `sql_execution_events`.
+
+### Migrations
+
+`0010_create_query_execution_tables` (`2026_11_27_0010_create_query_execution_tables.py`): the four tables with
+checks, foreign keys, indexes and the partial unique index; the status/immutability trigger on records and the
+append-only trigger on events; inserts `ai.sql.execute`, `ai.sql.execution.read_all` (admin only) and
+`ai.sql.result.export`, grants them to Administrator and bumps the authorization revision. `downgrade()` removes all
+of this.
+
+### API endpoints (under `/api/v1/ai/sql`)
+
+`POST /approvals/{approval_id}/execute`; `GET /executions`; `GET /executions/{id}`; `GET /executions/{id}/metadata`;
+`GET /executions/{id}/export`. All authenticated and audited; execute is rate limited.
+
+### New configuration and dependencies
+
+New settings, in `.env.example` and `docker-compose.yml`: `AI_SQL_EXEC_RATE_LIMIT_PER_USER` (20/min),
+`AI_SQL_EXEC_MAX_CONCURRENT_PER_USER` (2), `AI_SQL_EXEC_MAX_DURATION_SECONDS` (30), `AI_SQL_EXEC_MAX_RESPONSE_BYTES`
+(5 MiB), `AI_SQL_EXEC_MAX_ROWS` (1000), `AI_SQL_EXEC_MAX_COLUMNS` (100), `AI_SQL_EXEC_MAX_CELL_LENGTH` (10000),
+`AI_SQL_EXEC_MAX_NESTING_DEPTH` (5), `AI_SQL_EXEC_MAX_RESULT_BYTES` (2 MiB), `AI_SQL_EXEC_RESULT_RETENTION_MINUTES`
+(60). No new dependencies.
+
+### Commands executed and results (Module 12)
+
+| Command | Result |
+| --- | --- |
+| `pytest -q` with `TEST_DATABASE_URL` (PostgreSQL 16) | **1107 passed, 1 skipped** (1025 before; 82 added; the skip is the opt-in live AI test) |
+| `pytest -q tests/query_execution` | **82 passed** (40 unit tests, 42 PostgreSQL API, concurrency and boundary tests) |
+| `alembic upgrade head`, `alembic check`, `alembic downgrade -1`, `alembic upgrade head` | OK (`0009 → 0010`, no drift, back to `0009`, up again; also covered by `tests/database/test_migrations.py`) |
+| `npx vitest run` | **257 passed** in 36 files (243 before; 14 added) |
+| `npx tsc -b` | OK, no errors |
+| `npm run lint` | OK, 0 errors, 0 warnings |
+| `npm run build` | OK |
+
+Earlier tests updated (not weakened): the Module 10 and 11 "no execution endpoint" tests now allow exactly the one
+approval-based execute path (no request body); the Module 11 permissions test expects `execution_available` for a
+usable approval; migration head, structure and permission checks for 0010; table conventions for the new tables.
+
+**Backend tests added**: approval lifecycle (expired, consumed, revoked, invalidated, other user, unknown), parallel
+execution of one approval, concurrency limit, stale executions, database failure during authorization, every
+connector failure category, URL too long, destination rejected, oversized response, exact normalization, withheld
+columns, truncation, result security for other users and auditors, withholding after a permission change, SQL
+visibility, export and formula injection, expiry, history filters, and no secrets in audit. Only
+`httpx.MockTransport` is used.
+
+**Frontend tests added**: running an approval by id only, no success shown before the server confirms it, empty
+result, partial-result warning, outcome unknown, server errors, no run action without `ai.sql.execute`, SQL and
+export shown only when permitted, history with status filter and links, auditor scope without links to others'
+results, not-found detail, route protection, exact number and date formatting.
+
+### Known limitations (Module 12)
+
+- Delivery re-runs the full guard, so results are withheld when the connector is deactivated or the schema version
+  changes after execution, even if permissions did not change.
+- No administrator action resolves `outcome_unknown` executions; the path is the correlation id and a new validation.
+- An approval consumed by the guard is spent if the connector is then unavailable.
+- Results are kept only for the retention period; no long-term result storage.
+- Rate limits and the stale sweep are per process (the concurrency limit is enforced in PostgreSQL).
+- The company API must still enforce read-only access, least privilege, statement timeouts and its own data
+  authorization (docs/QUERY_EXECUTION.md section 11).
 
 ## Module 11: what was implemented
 
@@ -104,6 +202,7 @@ validate action without `ai.sql.validate`; no Execute control in any state.
 ### Known limitations (Module 11)
 
 - No execution workflow yet: Module 12 will call `SQLExecutionGuard.execute`. The UI cannot run approvals.
+  (Status now: implemented in Module 12.)
 - Structural complexity limits only; the company API must enforce its own statement timeout and resource limits
   (read-only account, row and size limits).
 - Row filters only on the restricted table's own columns; cross-table policies reject the query. Derived-table
@@ -1292,4 +1391,4 @@ Documentation
 
 ## Next module
 
-Module 09, as defined by the project owner. Not started: waiting for review and approval of Module 08.
+Module 13, as defined by the project owner. Not started: waiting for review and approval of Module 12.

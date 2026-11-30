@@ -13,6 +13,8 @@ import {
   SchemaDetailPage,
   SchemasPage,
   SqlGenerationPage,
+  QueryExecutionsPage,
+  QueryExecutionDetailPage,
   UserDetailPage,
   UsersPage,
 } from "@/app/lazyPages";
@@ -149,6 +151,15 @@ export const routes: RouteObject[] = [
                     element: <RequirePermission permission="ai.sql.generate" />,
                     handle: crumb("SQL generation"),
                     children: [{ index: true, element: <SqlGenerationPage /> }],
+                  },
+                  {
+                    path: "sql-executions",
+                    element: <RequirePermission permission="ai.sql.execute" />,
+                    handle: crumb("Query executions"),
+                    children: [
+                      { index: true, element: <QueryExecutionsPage /> },
+                      { path: ":executionId", element: <QueryExecutionDetailPage />, handle: crumb("Execution") },
+                    ],
                   },
                 ],
               },

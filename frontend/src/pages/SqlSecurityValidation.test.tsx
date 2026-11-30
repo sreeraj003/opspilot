@@ -53,11 +53,11 @@ describe("SQL security validation panel", () => {
     const details = within(panel).getByLabelText("Approval details");
     expect(within(details).getByText("e".repeat(64))).toBeInTheDocument();
 
-    // The client sends no SQL, and there is no way to execute.
+    // The client sends no SQL. Running needs ai.sql.execute (Module 12), which this user does not have.
     const [, init] = calls(fetchImpl, "POST", `/generations/${GENERATION_ID}/validate`)[0]!;
     expect(JSON.parse(String(init?.body))).toEqual({});
     expect(screen.queryByRole("button", { name: /execute|run query|run sql/i })).not.toBeInTheDocument();
-    expect(within(panel).getByText(/Running queries is not available yet/)).toBeInTheDocument();
+    expect(within(panel).getByText(/You do not have permission to run queries/)).toBeInTheDocument();
   });
 
   it("shows rejections with safe errors and no approval", async () => {

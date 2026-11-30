@@ -1064,7 +1064,52 @@ The SQL generation preview has a **Security validation** panel: Validate SQL (wi
 errors, warnings, row restrictions, the approved SQL (with SQL view), expiry, schema version, timestamp and Revoke
 approval. Approval state is re-read from the server; there is no Execute control.
 
-## 13. Planned modular backend architecture
+## 13. Query execution and result delivery (Module 12)
+
+The full guide (lifecycle, statuses, failure categories, validation, normalization, limits, API, company API contract,
+limitations) is [docs/QUERY_EXECUTION.md](docs/QUERY_EXECUTION.md). This section covers the design.
+
+### 13.1 Boundary
+
+`QueryExecutionService.execute_approved_query(approval_id, requesting_user_id)` is the only way a query runs. Its only
+input is a Module 11 approval id; it never accepts SQL. It calls `SQLExecutionGuard` (lock, re-validate, consume,
+seal) and then Module 07's `ConnectorService.execute` (verify seal, claim once, HTTPX). OpsPilot never opens a
+connection to a company database.
+
+### 13.2 Transactions and concurrency
+
+Each step commits before the next: start (per-user advisory lock, stale sweep, concurrency limit, `pending` record),
+guard authorization, `running`, then the HTTP call with no transaction open, then the result. One approval dispatches
+at most once (guard lock, conditional consume/claim, partial unique index on dispatched executions). A trigger allows
+only forward status transitions and freezes identifying fields.
+
+### 13.3 Uncertain outcomes
+
+The HTTP client tracks whether a request may have been sent. Certain pre-send failures are `failed`; timeouts after
+sending are `timed_out`; other post-send failures are `outcome_unknown`. None is retried. The execution id is sent as
+`X-OpsPilot-Execution-Id` and shown to the user as the correlation id.
+
+### 13.4 Validation and normalization
+
+Responses are parsed with exact decimals, checked for shape, value kinds, sizes and nesting, reduced to the approved
+projection (extra columns withheld and counted), normalized (safe integers as numbers, larger integers and decimals
+as exact strings, ISO dates, UTC datetimes) and truncated visibly by row and size limits.
+
+### 13.5 Delivery
+
+Rows are stored for a short retention period. Every read re-runs the Module 11 evaluation and compares the permission
+fingerprint and query hash; a change withholds and deletes the rows. Only the requester sees rows; auditors with
+`ai.sql.execution.read_all` see a restricted view. CSV export needs `ai.sql.result.export` and the export decision for
+every referenced column.
+
+### 13.6 Frontend
+
+The Security validation panel has a **Query execution** panel with **Run query** (with `ai.sql.execute` and a usable
+approval), server-reported status, results table with paging, partial-result and withheld-column notices, Export CSV,
+details and executed SQL. **Query executions** lists history with status and date filters (and a scope selector for
+auditors) and links to the detail page.
+
+## 14. Planned modular backend architecture
 
 The backend is a modular monolith. Each business module adds its own routes, schemas, services and models in
 the existing layers:
@@ -1093,12 +1138,13 @@ Planned modules (subject to the project owner's sequencing):
 | Question understanding | **Implemented (Module 09, section 10)** |
 | SQL generation | **Implemented (Module 10, section 11)** |
 | SQL security guard | **Implemented (Module 11, section 12)** |
+| Query execution and result delivery | **Implemented (Module 12, section 13)** |
 | Conversations and answers | Chat history, natural-language answers, charts (Recharts) |
 
 Rules for every module: route handlers stay thin, logic lives in services, persistence lives in repositories,
 dependencies are injected through `app/api/deps.py`, and no module imports another module's routes.
 
-## 14. SQL security execution pipeline
+## 15. SQL security execution pipeline
 
 Generated SQL is untrusted input. Before anything reaches the company API it passes a pipeline that is
 independent of the LLM and cannot be skipped:
@@ -1121,9 +1167,11 @@ Question
    f. Store the decision; bind the exact SQL to a short-lived, single-use approval
   │  rejected → explain to the user, nothing is executed
   ▼
-5. Execute through the company GET API     (guard re-validates and consumes the approval; Module 07 claims it
-                                            once, then HTTPX with timeouts and size limits: Module 12 wires this)
-6. Receive results
+5. Execute through the company GET API     (Module 12: guard re-validates and consumes the approval; Module 07
+                                            claims it once, then HTTPX with timeouts and size limits; never retried
+                                            when the outcome is uncertain)
+6. Validate, normalize and deliver results (Module 12: exact numbers, approved columns only, visible truncation,
+                                            permissions re-checked on every read)
 7. Generate the natural-language answer    (LLM, grounded only in the returned rows)
 ```
 
