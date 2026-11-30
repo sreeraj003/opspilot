@@ -371,7 +371,7 @@ def test_rate_limit(sql_factory: Callable[..., SQLGeneration]) -> None:
     assert limited.status_code == 429 and int(limited.headers["retry-after"]) >= 1
 
 
-def test_there_is_no_execution_endpoint(g: SQLGeneration) -> None:
+def test_the_only_execution_endpoint_runs_approvals(g: SQLGeneration) -> None:
     paths = set(g.api.client.app.openapi()["paths"])  # type: ignore[attr-defined]
     sql_paths = {p for p in paths if p.startswith("/api/v1/ai/sql")}
     assert sql_paths == {

@@ -41,6 +41,10 @@ def test_all_application_models_share_one_metadata() -> None:
         "sql_security_validations",
         "sql_execution_approvals",
         "sql_security_events",
+        "sql_execution_records",
+        "sql_query_result_metadata",
+        "sql_query_result_payloads",
+        "sql_execution_events",
     }
 
 

@@ -200,9 +200,9 @@ class QueryExecutionService:
         except ExecutionNotAuthorizedError as exc:
             return await self._reject(record, from_guard_reason(exc.reason), exc.reason, user)
         except SQLAlchemyError:
-            await self._recover(record)
+            await self._recover(record, user)
             logger.exception("Execution authorization failed in the database", extra={"event": "ai.sql_execution.db_error"})
-            return await self._finish(record, S.FAILED, C.INTERNAL_ERROR, user, internal="authorization_database_error")
+            return await self._finish(record, S.CANCELLED, C.INTERNAL_ERROR, user, internal="authorization_database_error")
 
         async with transaction(session):
             record.execution_status = S.RUNNING.value
@@ -222,13 +222,13 @@ class QueryExecutionService:
                                       internal=f"connector:{exc.category.value}", http_status=exc.http_status)
         except ConnectorUnavailableError:
             # Raised before the approval is claimed or anything is sent (no HTTP client in this process).
-            await self._recover(record)
+            await self._recover(record, user)
             return await self._finish(record, S.FAILED, C.CONNECTOR_MISCONFIGURED, user, started=started,
                                       internal="connector_service_unavailable")
         except Exception:
             # Unknown failure after the request was handed to the connector: it may have been sent.
             logger.exception("SQL execution failed unexpectedly", extra={"event": "ai.sql_execution.unexpected"})
-            await self._recover(record)
+            await self._recover(record, user)
             return await self._finish(record, S.OUTCOME_UNKNOWN, C.OUTCOME_UNKNOWN, user, started=started,
                                       internal="unexpected_dispatch_error")
         duration_ms = int((time.monotonic() - started) * 1000)
@@ -242,10 +242,11 @@ class QueryExecutionService:
         await self._store_success(record, table, raw.response_size_bytes, raw.execution_time_ms, duration_ms)
         return await self.result(user, record.id, _record=record)
 
-    async def _recover(self, record: SQLExecutionRecord) -> None:
-        """After a failed step: discard the broken transaction and reload the record's committed state."""
+    async def _recover(self, record: SQLExecutionRecord, user: User) -> None:
+        """After a failed step: discard the broken transaction and reload the committed state it expired."""
         await self._session.rollback()
         await self._session.refresh(record)
+        await self._session.refresh(user)
 
     async def _start(self, user: User, approval: SQLExecutionApproval) -> SQLExecutionRecord:
         now = self.now()
