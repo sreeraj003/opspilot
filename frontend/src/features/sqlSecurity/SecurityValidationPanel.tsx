@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { StatusIndicator, type StatusTone } from "@/components/ui/StatusIndicator";
 import { usePermissions } from "@/features/permissions/permissionsContext";
+import { ExecutionPanel } from "@/features/queryExecution/ExecutionPanel";
 import { SqlCode } from "@/features/sqlGeneration/SqlCode";
 import { useApproval, useRevokeApproval, useValidateGeneration } from "@/features/sqlSecurity/hooks";
 import type { SqlApproval, SqlSecurityValidation } from "@/types/sqlSecurity";
@@ -15,8 +16,8 @@ import { formatDateTime } from "@/utils/format";
 /**
  * Module 11 security validation, inside the SQL generation preview.
  *
- * Every state shown here comes from the server. The browser never decides that a query is approved, never sends
- * SQL, and offers no execute action: the question-to-answer workflow that will run approved SQL does not exist yet.
+ * Every state shown here comes from the server. The browser never decides that a query is approved and never sends
+ * SQL. An approved query can be run once from the Execution section (Module 12), which sends only the approval id.
  */
 
 type Display = { tone: StatusTone; label: string };
@@ -156,9 +157,11 @@ function Result({ validation }: { validation: SqlSecurityValidation }) {
         </div>
       )}
 
+      {validation.approved && approval && <ExecutionPanel key={approval.approval_id} approval={approval} />}
+
       <p className="text-xs text-fg-muted">
-        Running queries is not available yet. An approval is single use, expires quickly and is checked again on the server
-        before anything is sent to your company database.
+        An approval is single use, expires quickly and is checked again on the server before anything is sent to your
+        company database.
       </p>
     </div>
   );

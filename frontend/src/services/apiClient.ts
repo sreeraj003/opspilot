@@ -35,6 +35,8 @@ export interface RequestOptions {
    * Used by the auth endpoints themselves.
    */
   anonymous?: boolean;
+  /** Resolve a successful response as a Blob (file downloads such as CSV). Errors are still parsed as JSON. */
+  asBlob?: boolean;
 }
 
 /** Supplies extra headers per request (the bearer token, from the authentication module). */
@@ -114,7 +116,7 @@ export class ApiClient {
   }
 
   private async send<T>(path: string, options: RequestOptions): Promise<T> {
-    const { method = "GET", body, signal, acceptStatuses = [], headers = {}, withCredentials, anonymous } = options;
+    const { method = "GET", body, signal, acceptStatuses = [], headers = {}, withCredentials, anonymous, asBlob } = options;
     const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
     const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 
@@ -141,6 +143,7 @@ export class ApiClient {
     }
 
     const requestId = response.headers.get("X-Request-ID") ?? undefined;
+    if (asBlob && response.ok) return (await response.blob()) as T;
     const payload = await this.parseBody(response);
 
     if (response.ok || acceptStatuses.includes(response.status)) {

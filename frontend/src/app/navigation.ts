@@ -4,6 +4,7 @@ import {
   Cable,
   Database,
   FileCode2,
+  History,
   Home,
   KeyRound,
   MessageSquareText,
@@ -71,6 +72,7 @@ export const navigation: NavSection[] = [
         permission: "ai.question.preview",
       },
       { id: "sql-generation", label: "SQL generation", to: "/admin/sql-generation", icon: FileCode2, permission: "ai.sql.generate" },
+      { id: "sql-executions", label: "Query executions", to: "/admin/sql-executions", icon: History, permission: "ai.sql.execute" },
     ],
   },
 ];
