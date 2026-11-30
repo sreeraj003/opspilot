@@ -77,6 +77,8 @@ class Permission(StrEnum):
     AI_SQL_EXECUTE = "ai.sql.execute"
     AI_SQL_EXECUTION_READ_ALL = "ai.sql.execution.read_all"
     AI_SQL_RESULT_EXPORT = "ai.sql.result.export"
+    # Module 13: business answers generated from own execution results.
+    AI_ANSWER_GENERATE = "ai.answer.generate"
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,6 +263,14 @@ SYSTEM_PERMISSIONS: tuple[SystemPermissionDefinition, ...] = (
         Permission.AI_SQL_RESULT_EXPORT,
         "Export query results",
         "Download own query results as CSV when the data permissions also allow export.",
+        True,
+    ),
+    # Answers explain own results only; data permissions are re-checked before every generation and read.
+    SystemPermissionDefinition(
+        Permission.AI_ANSWER_GENERATE,
+        "Generate business answers",
+        "Generate, regenerate and read AI business answers for own query results (uses provider tokens; the "
+        "result is re-authorized with current data permissions every time).",
         True,
     ),
 )

@@ -493,6 +493,24 @@ class QueryExecutionService:
         return f"opspilot-result-{record.id}.csv", buffer.getvalue(), metadata.truncated
 
     # =========================================================================================
+    # used by answer generation (Module 13)
+    # =========================================================================================
+
+    async def own_record(self, viewer: User, execution_id: uuid.UUID) -> SQLExecutionRecord:
+        """The viewer's own execution record (another user's is "not found")."""
+        return await self._visible_record(viewer, execution_id, read_all=False)
+
+    async def stored_metadata(self, execution_id: uuid.UUID) -> QueryResultMetadata | None:
+        return await self._repo.metadata(execution_id)
+
+    async def authorize_access(self, viewer: User, execution_id: uuid.UUID) -> DeliveryDecision:
+        """Whether the viewer may still see this execution's result under *current* permissions (no rows read)."""
+        record = await self._repo.get(execution_id)
+        if record is None or record.execution_status != S.SUCCEEDED.value:
+            return DeliveryDecision(False, reason="not_available")
+        return await self._authorize_delivery(viewer, record)
+
+    # =========================================================================================
     # post-execution authorization
     # =========================================================================================
 

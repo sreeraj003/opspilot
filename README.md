@@ -471,6 +471,23 @@ retried automatically. **Query executions** lists your history.
 Lifecycle, limits, normalization and the contract the company API must meet:
 [docs/QUERY_EXECUTION.md](docs/QUERY_EXECUTION.md).
 
+## Business answers
+
+After a query succeeds, **Generate answer** in the result view explains it in business language. The backend reads the
+stored result itself (the browser sends only the execution id), calculates every number with exact decimals, and
+checks each sentence the model writes against the data: unsupported numbers are corrected or removed, causes and
+statistical claims are rejected, and truncation, nulls and missing columns are always stated. Amounts use the company
+currency and locale (`BUSINESS_CURRENCY`, `BUSINESS_LOCALE`); no currency is assumed.
+
+| Endpoint (under `/api/v1/ai`) | Permission | Purpose |
+| --- | --- | --- |
+| `POST /answers/generate` | `ai.answer.generate` + `ai.sql.execute` | Answer one of your executions |
+| `GET /answers/{id}` | same | Read an answer (withheld if your permissions changed) |
+| `GET /executions/{id}/answers` | same | An execution's answers |
+| `POST /answers/{id}/regenerate` | same | A new answer for the same result (limited) |
+
+Rules, calculations, validation and examples: [docs/ANSWER_GENERATION.md](docs/ANSWER_GENERATION.md).
+
 ## Application database
 
 OpsPilot's own PostgreSQL 16 database (never the company's business database). The backend uses async SQLAlchemy 2.x

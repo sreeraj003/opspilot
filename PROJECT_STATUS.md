@@ -2,14 +2,120 @@
 
 ## Current module
 
-**Module 12: Query execution, result validation and data normalization.** Implemented and verified on 2026-11-30.
-Awaiting the project owner's review. Module 13 has not been started.
+**Module 13: AI answer generation and business insights.** Implemented and verified on 2026-11-30.
+Awaiting the project owner's review. Module 14 has not been started.
 
-Built on `main` with Modules 01 to 11 merged. Modules 01 to 11 keep their behaviour. Changes to earlier modules are
-additive: Module 07's connector reports whether a failed request may have been sent (`outcome_uncertain`), can parse
-numbers exactly, keeps envelope metadata, accepts tighter per-call limits and sends `X-OpsPilot-Execution-Id` for
-guard requests; Module 11 reports `execution_available` for usable approvals and an export decision; Module 09's
-permission view can evaluate export. Earlier records are kept below.
+Built on `main` with Modules 01 to 12 merged. Modules 01 to 12 keep their behaviour. Changes to earlier modules are
+additive: Module 12's `QueryExecutionService` gains read-only helpers (`own_record`, `stored_metadata`,
+`authorize_access`) used to load and re-authorize a result for an answer; Module 04 gains the `ai.answer.generate`
+system permission. Earlier records are kept below.
+
+## Module 13: what was implemented
+
+References: [docs/ANSWER_GENERATION.md](docs/ANSWER_GENERATION.md), ARCHITECTURE.md section 14, README "Business
+answers".
+
+**Answers come from the actual result.** The only input is an execution id; the backend loads the re-authorized
+result, calculates every number with `Decimal`, and validates every model sentence against the data.
+
+- **Package** `backend/app/ai/answers/`: `schemas/` (`BusinessAnswer` with KeyFinding, Metric, Comparison, Trend,
+  Ranking, Distribution; strict LLM output; API views), `services/` (result context and integrity, calculations,
+  formatting preferences, terms, fallback text, `AnswerGenerationService`), `insights/` (deterministic engine and fact
+  registry), `validators/` (sufficiency and limitations, number extraction, factual claim validator), `prompts/`
+  (versioned `answer-generation-v1`), `formatters/` (locale, currency, timezone); tests in `backend/tests/answers/`.
+- **`AnswerGenerationService.generate_answer(execution_id, requesting_user_id)`**: permission and ownership checks,
+  Module 12 result with re-authorized delivery, integrity check against stored metadata, column classification,
+  sufficiency, insights, prompt, Module 08 `LLMService`, strict parsing, factual validation, at most one regeneration
+  with feedback, backend-written fallback, deterministic confidence, persistence and audit.
+- **Calculation engine**: sum, average, minimum, maximum, count, absolute difference, percentage change,
+  contribution, ratio and period over period; nulls are missing (never zero); zero denominators are undefined;
+  documented `ROUND_HALF_UP` rounding (percentages 2 places, averages and ratios 4).
+- **Insight engine**: trends (3+ periods, ±2 % stable band, 20 % notable change threshold), latest-period comparison,
+  rankings with ties and completeness, distributions only for complete additive data, totals only when valid, chart
+  suggestion.
+- **Factual validation**: numbers, percentages (corrected when exactly one fact fits), direction and ranking words,
+  fact ids, columns, metric names and row references; rejects causes, significance, completeness claims on partial
+  data, withheld columns and code; required limitations always included.
+- **Sufficiency**: empty (never zero), single row, truncated, row limit, nulls, missing expected columns, incomplete
+  comparison, unsupported types, no numeric columns, withheld columns, partial period, duplicate labels, sampled
+  context, model unavailable; integrity failures are refused.
+- **Formatting**: company currency and locale from application settings or `BUSINESS_CURRENCY` / `BUSINESS_LOCALE`,
+  company timezone; no currency assumed.
+- **Audit and observability**: immutable `ai_answer_records`, append-only `ai_answer_events` (no answer text, values,
+  SQL or prompts), Module 08 usage records, latency, attempts and issue codes.
+- **Frontend**: Business answer panel in the execution result view: Generate answer, loading and error states, direct
+  answer, summary, findings, metrics, comparisons, trends, rankings, distributions, caveats, limitations, confidence
+  and validation badges, empty and partial-result notices, Recharts line or bar chart of the delivered rows (loaded on
+  demand), Copy answer, Regenerate, View source query (only with SQL visibility) and View results.
+
+### Tables
+
+`ai_answer_records`, `ai_answer_events`.
+
+### Migrations
+
+`0011_create_answer_generation_tables` (`2026_11_30_0011_create_answer_generation_tables.py`): both tables with
+checks, foreign keys and indexes; the immutability trigger on records and the append-only trigger on events; inserts
+`ai.answer.generate`, grants it to Administrator and bumps the authorization revision. `downgrade()` removes all of
+this.
+
+### API endpoints (under `/api/v1/ai`)
+
+`POST /answers/generate`; `GET /answers/{answer_id}`; `GET /executions/{execution_id}/answers`;
+`POST /answers/{answer_id}/regenerate`. All authenticated, require `ai.answer.generate` and `ai.sql.execute`, audited
+and `no-store`; generate and regenerate are rate limited per user.
+
+### New configuration and dependencies
+
+New settings, in `.env.example` and `docker-compose.yml`: `AI_ANSWER_RATE_LIMIT_PER_USER` (10/min),
+`AI_ANSWER_MAX_CORRECTIONS` (1), `AI_ANSWER_MAX_MANUAL_REGENERATIONS` (3), `AI_ANSWER_MAX_OUTPUT_TOKENS` (1500),
+`AI_ANSWER_MAX_CONTEXT_ROWS` (50), `BUSINESS_CURRENCY` (empty: not configured), `BUSINESS_LOCALE` (`en-US`).
+New frontend dependency: `recharts` 3.11.3 (exact version). No new backend dependencies.
+
+### Commands executed and results (Module 13)
+
+| Command | Result |
+| --- | --- |
+| `pytest -q` with `TEST_DATABASE_URL` (PostgreSQL 16) | **1184 passed, 1 skipped** (1107 before; 77 added; the skip is the opt-in live AI test) |
+| `pytest -q tests/answers` | **77 passed** (50 unit tests: calculations, formatting, insights, claims; 27 PostgreSQL API tests) |
+| `alembic upgrade head`, `alembic check`, `alembic downgrade -1`, `alembic upgrade head` | OK (`0010 → 0011`, no drift, back to `0010`, up again; also covered by `tests/database/test_migrations.py`) |
+| `npx vitest run` | **277 passed** in 37 files (257 before; 20 added) |
+| `npx tsc -b` | OK, no errors |
+| `npm run lint` | OK, 0 errors, 0 warnings |
+| `npm run build` | OK (the chart is a separate chunk loaded only when an answer has a chart) |
+
+Earlier tests updated (not weakened): migration head, revision chain, file list, downgrade steps, authorization
+revisions and the `ai.%` permission set for 0011, with a new structure check that answer tables hold no prompt, raw
+reply, SQL or rows; table conventions for the new tables.
+
+**Backend tests added** (mocked LLM only, no live key): calculation rules (nulls, zero denominators, negative
+previous values, rounding), formatting (locales, currencies, no assumed currency, timezones), insights (trends,
+comparisons, rankings with ties, distributions, truncation), claim validation (wrong numbers and percentages, causal
+and significance claims, completeness on partial data, direction, ranking, withheld columns, code), and API tests:
+verified answer, prompt contents without SQL or secrets, single metric, aggregates, percentage correction, one
+regeneration, malformed output, provider failure, empty result, nulls, truncation, missing columns, failed and unknown
+executions, client rows rejected, other users' executions and answers, permission change (withheld), sensitive
+columns, integrity tampering, expired result, regeneration limit, rate limit, audit without data, SQL visibility and
+de-DE/EUR formatting.
+
+**Frontend tests added**: execution id only in the request, verified answer rendering with backend display values,
+loading state, server and rate-limit errors, empty result (not zero), partial-result warning, corrected and
+interpretation markers, chart from delivered rows and chart data rules, locale and currency axis formatting, Copy
+answer, Regenerate and the regeneration limit, source query only with SQL visibility, View results link, latest stored
+answer, withheld answer, and no answer panel without permission, for failed executions or for other users'
+executions.
+
+### Known limitations (Module 13)
+
+- Any authorization revision change alters the permission fingerprint (Module 12 behaviour), so stored answers are
+  withheld after unrelated permission changes such as creating another user.
+- Answers need the result payload, kept only for Module 12's retention period.
+- Number matching accepts values within half a unit of the written precision and small counts; a coincidental match
+  with an unrelated cell is possible.
+- Currency and count columns are detected from column names and the intent.
+- The backend locale table covers common locales; others fall back to their language's conventions.
+- Rate limits are per process.
+- The raw model reply is not stored; rejected claims are recorded by issue code only.
 
 ## Module 12: what was implemented
 
@@ -1391,4 +1497,4 @@ Documentation
 
 ## Next module
 
-Module 13, as defined by the project owner. Not started: waiting for review and approval of Module 12.
+Module 14, as defined by the project owner. Not started: waiting for review and approval of Module 13.
