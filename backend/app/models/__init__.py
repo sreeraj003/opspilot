@@ -4,6 +4,7 @@ Alembic's ``env.py`` imports it, so a new model must be imported here to be
 seen by ``alembic revision --autogenerate``.
 """
 
+from app.models.admin_audit import AdminAuditEvent, InstallationSecret
 from app.models.ai_answer import AIAnswerEvent, AIAnswerRecord
 from app.models.ai_usage import AIUsageRecord
 from app.models.ai_visualization import AIVisualization, AIVisualizationEvent
@@ -36,6 +37,8 @@ from app.models.sql_security import SQLExecutionApproval, SQLSecurityEvent, SQLS
 from app.models.user_session import RetiredRefreshToken, UserSession
 
 __all__ = [
+    "AdminAuditEvent",
+    "InstallationSecret",
     "AIAnswerEvent",
     "AIAnswerRecord",
     "AIUsageRecord",

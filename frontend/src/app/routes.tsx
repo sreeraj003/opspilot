@@ -2,6 +2,7 @@ import type { RouteObject } from "react-router";
 
 import {
   AIProviderPage,
+  AuditLogPage,
   BusinessTermsPage,
   ConnectorDetailPage,
   ConnectorsPage,
@@ -13,9 +14,12 @@ import {
   RolesPage,
   SchemaDetailPage,
   SchemasPage,
+  SettingsPage,
   SqlGenerationPage,
+  SystemHealthPage,
   QueryExecutionsPage,
   QueryExecutionDetailPage,
+  UsagePage,
   UserDetailPage,
   UsersPage,
 } from "@/app/lazyPages";
@@ -167,6 +171,30 @@ export const routes: RouteObject[] = [
                     element: <RequireAnyPermission permissions={["ai.sql.result.export", "settings:read"]} />,
                     handle: crumb("Export history"),
                     children: [{ index: true, element: <ExportsPage /> }],
+                  },
+                  {
+                    path: "settings",
+                    element: <RequirePermission permission="settings:read" />,
+                    handle: crumb("Installation settings"),
+                    children: [{ index: true, element: <SettingsPage /> }],
+                  },
+                  {
+                    path: "audit",
+                    element: <RequirePermission permission="audit.read" />,
+                    handle: crumb("Audit log"),
+                    children: [{ index: true, element: <AuditLogPage /> }],
+                  },
+                  {
+                    path: "usage",
+                    element: <RequirePermission permission="usage.read" />,
+                    handle: crumb("Usage"),
+                    children: [{ index: true, element: <UsagePage /> }],
+                  },
+                  {
+                    path: "health",
+                    element: <RequirePermission permission="usage.read" />,
+                    handle: crumb("System health"),
+                    children: [{ index: true, element: <SystemHealthPage /> }],
                   },
                 ],
               },

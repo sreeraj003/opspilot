@@ -116,17 +116,29 @@ def test_settings_endpoints_are_documented(client: TestClient) -> None:
 @pytest.fixture
 def db_client(admin_client_factory: Callable[..., TestClient], migrated_database: str) -> Iterator[TestClient]:
     client = admin_client_factory(database_url=migrated_database)
+    admin = client.app.state.test_admin  # type: ignore[attr-defined]
+    # Setting changes are audited (Module 17) with the acting account, so it must exist.
+    _sql(client, "INSERT INTO users (id, email, full_name, password_hash, is_superuser) "
+                 "VALUES (:id, :email, 'Test Admin', 'x', true)", id=admin.id, email=f"{admin.id.hex}@example.com")
     yield client
     _truncate(client)
+    _sql(client, "SELECT set_config('opspilot.audit_retention', 'on', true); "
+                 "DELETE FROM admin_audit_events WHERE actor_user_id = :id; DELETE FROM users WHERE id = :id",
+         id=admin.id)
+
+
+def _sql(client: TestClient, statement: str, **params: object) -> None:
+    async def run() -> None:
+        async with client.app.state.database.session() as session:  # type: ignore[attr-defined]
+            for part in statement.split("; "):
+                await session.execute(text(part), params)
+            await session.commit()
+
+    client.portal.call(run)  # type: ignore[union-attr]
 
 
 def _truncate(client: TestClient) -> None:
-    async def truncate() -> None:
-        async with client.app.state.database.session() as session:  # type: ignore[attr-defined]
-            await session.execute(text("TRUNCATE application_settings"))
-            await session.commit()
-
-    client.portal.call(truncate)  # type: ignore[union-attr]
+    _sql(client, "TRUNCATE application_settings")
 
 
 @pytest.mark.postgres

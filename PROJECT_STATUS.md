@@ -2,15 +2,114 @@
 
 ## Current module
 
-**Module 16: Data export and report generation.** Implemented and verified on 2026-12-01. Awaiting the project
-owner's review. Module 17 has not been started.
+**Module 17: Admin settings, audit and usage monitoring.** Implemented and verified on 2026-12-01. Awaiting the
+project owner's review. Module 18 has not been started.
 
-Built on `main` with Modules 01 to 13 and 15 merged. **Module 14 (chat interface) is not on `main`**, so export actions
-attach to the execution result view, the answer panel and each visualization. Changes to earlier modules are additive:
-the result view's Module 12 "Export CSV" button is replaced by the Module 16 export menu (the Module 12 CSV endpoint
-stays for API compatibility); the answer panel and visualization toolbar gain export menus; the navigation gains
-**Export history**. No permission was added: exports reuse `ai.sql.result.export`, and export settings reuse
-`settings:read` / `settings:manage`. Earlier records are kept below.
+Built on `main` with Modules 01 to 13, 15 and 16 merged (**Module 14, chat, is not on `main`**, so conversation
+retention is reported as not applicable). Changes to earlier modules are additive: `SettingsDep` now resolves to the
+effective settings (environment plus validated administrator overrides), `require_permission` records permission
+denials, every audit table gains a database trigger that blocks changes, Module 16's export settings card moves from
+Export history to the new Settings page, and the settings endpoints of Module 03 audit their changes. Earlier records
+are kept below.
+
+## Module 17: what was implemented
+
+References: [docs/ADMINISTRATION.md](docs/ADMINISTRATION.md), ARCHITECTURE.md section 17, README "Administration,
+audit and usage".
+
+- **Installation settings** (`app/admin/settings/`): sections general (name, timezone, locale, currency), AI provider
+  (provider, models, base URL, temperature, output tokens, timeout, retries), query limits (16 limits on generated SQL,
+  the guard, approvals, execution and rate limits), retention (audit, AI usage, query results, export files) and
+  security (lockout, session lifetimes, reset links, denial recording), plus a read-only connector summary and Module
+  16's export settings. Pydantic and per-field rules validate every value; environment values are ceilings that
+  settings can tighten but never loosen; invalid stored values are ignored, logged and flagged. Validate and AI test
+  endpoints check values without saving. Changes are audited field by field (old and new values, never secrets).
+- **Secrets**: AI API keys are write-only, encrypted with the Module 07 cipher in `installation_secrets`, and never
+  returned, logged or audited; the environment OpenAI-compatible key is never sent to an administrator-entered URL.
+- **Audit log** (`app/admin/audit/`): one search over the twelve append-only audit tables of Modules 02 to 17 with
+  date range, area, category, action, actor, outcome and resource filters, bounded pagination and counts, actor names
+  only for `users:read`, SQL security metadata only for `ai.sql.security.audit`, and redaction of credentials, content
+  and SQL literals. New `admin_audit_events` for settings, keys, tests, retention runs and permission denials. A
+  database trigger refuses `DELETE` (except retention) and `UPDATE` (except clearing a reference) on every audit table.
+- **Retention**: audit and AI usage retention periods (empty keeps forever), applied in bounded batches by a periodic
+  runner (`AUDIT_RETENTION_INTERVAL_SECONDS`) or on demand (`audit.manage`), and audited.
+- **Usage monitoring** (`app/admin/usage/`): AI requests, success rate, latency and provider-reported tokens (null
+  when none were reported; cost always unavailable), query executions, success rate and duration, connector calls and
+  health, exports and downloads, active users, sign-ins, errors; time series per hour or day in a timezone; system
+  health with recent errors. Every range is bounded (366 days, hourly 14 days).
+- **Permissions**: `audit.read` (delegable), `audit.manage`, `usage.read` (delegable), granted to the administrator
+  role by the migration; settings reuse `settings:read` / `settings:manage`.
+- **Frontend**: `features/admin/`, pages **Settings** (`/admin/settings`, tabs General, AI provider, Query limits,
+  Retention, Security, Exports, Connectors), **Audit log** (`/admin/audit`), **Usage** (`/admin/usage`, Recharts) and
+  **System health** (`/admin/health`); navigation items gated by permission; the footer shows the installation name.
+
+### Tables
+
+`admin_audit_events`, `installation_secrets`. New indexes on `auth_events (event_type, created_at)`,
+`export_jobs (created_at)` and `sql_execution_records (created_at)`.
+
+### Migrations
+
+`0014_create_admin_audit_and_settings_tables` (`2026_12_01_0014_create_admin_audit_and_settings_tables.py`): both
+tables, the three indexes, the `audit_records_protect()` trigger function with delete triggers on all twelve audit
+tables and update triggers on the eight that had none, and the three permissions granted to the administrator role
+(authorization revision bumped). `downgrade()` reverses all of it and removes the `installation.*` settings.
+
+### API endpoints (under `/api/v1`)
+
+`GET /admin/settings`; `GET /admin/settings/{section}`; `POST /admin/settings/{section}/validate`;
+`PUT /admin/settings/{section}`; `PUT` and `DELETE /admin/settings/ai/credentials/{provider}`;
+`POST /admin/settings/ai/test`; `GET /installation/profile`; `GET /admin/audit/facets`; `GET /admin/audit/records`;
+`GET /admin/audit/records/{source}:{id}`; `GET /admin/audit/retention`; `POST /admin/audit/retention/apply`;
+`GET /admin/usage/summary`; `GET /admin/usage/timeseries`; `GET /admin/usage/connectors`; `GET /admin/usage/health`.
+Permissions per endpoint are in [docs/ADMINISTRATION.md](docs/ADMINISTRATION.md).
+
+### New configuration and dependencies
+
+`AUDIT_RETENTION_INTERVAL_SECONDS` (21600; 0 disables), in `.env.example` and `docker-compose.yml`. No new backend or
+frontend dependencies (Recharts was added in Module 15).
+
+### Commands executed and results (Module 17)
+
+| Command | Result |
+| --- | --- |
+| `pytest -q` with `TEST_DATABASE_URL` (PostgreSQL 16) | **1373 passed, 1 skipped** (1296 before; 77 added; the skip is the opt-in live AI test) |
+| `pytest -q tests/admin` | **77 passed** (9 unit tests; 68 PostgreSQL API tests) |
+| `alembic upgrade head`, `alembic check`, `alembic downgrade -1`, `alembic upgrade head` | OK (`0013 → 0014`, no drift, back to `0013`, up again; also covered by `tests/database/test_migrations.py`) |
+| `npx vitest run` | **334 passed** in 44 files (308 before; 26 added, 1 moved) |
+| `npx tsc -b` | OK, no errors |
+| `npm run lint` | OK, 0 errors, 0 warnings |
+| `npm run build` | OK |
+
+Earlier tests updated (not weakened): migration head, revision chain, file list, downgrade step and authorization
+revision numbers for 0014; table conventions for the new tables; the Module 03 settings API test now creates its
+administrator account in the database (settings changes are audited against it); the export settings test moved from
+the Export history page to the Settings page.
+
+**Backend tests added**: field rules and ceilings, invalid stored values, effective settings and the environment key
+rule, redaction and SQL literal masking, date ranges; settings read, validate, update, reset, ceilings, disable-only
+switches, business settings and export settings round trips, encrypted write-only keys (never in responses, logs or
+audit), AI test with unsaved values, saved values used by the running features, permission checks and denial recording with throttling;
+audit search across areas, ordering, pagination bounds, filters, invalid parameters, access, actor visibility, the
+405 and database-trigger immutability, detail redaction, restricted SQL security metadata, facets, retention (only
+expired rows, audited); usage totals from records, missing tokens as unavailable, empty ranges, queries, connectors,
+exports, active users, time series buckets, bounded ranges, permissions and system health.
+
+**Frontend tests added**: settings (sources and ceilings, validate then save only changes, server field problems,
+reset, read-only access, write-only keys, AI test of unsaved values, not-applicable settings, connector summary,
+export settings, access gate, load failure), audit log (records, filters, redacted detail, restricted metadata,
+retention for managers only, no edit actions, hidden navigation and gate), usage (totals, missing vs zero, charts,
+metric and range changes, connector health, errors, gate) and system health (components, recent errors, audit link
+by permission).
+
+### Known limitations (Module 17)
+
+- Settings are cached per backend process for up to 5 seconds, so other processes apply a change within 5 seconds.
+- The access token lifetime and connector network rules remain environment-only.
+- The retention runner, like the export worker, runs in the API process.
+- Audit and usage ranges are bounded (366 days; hourly series 14 days); audit records cannot be exported.
+- Cost is never reported because providers do not report prices.
+- Conversation retention is not applicable until conversations are stored (Module 14).
 
 ## Module 16: what was implemented
 
@@ -1690,11 +1789,10 @@ Documentation
   base images. The images were therefore built from copies of the committed Dockerfiles with one extra line
   trusting that CA (`PIP_CERT` / `NODE_EXTRA_CA_CERTS`); that line is not committed. On a normal network
   `docker compose up --build` needs no change. Behind a corporate proxy, add its CA to the build.
-- Recharts is listed in the planned stack but intentionally not installed yet (no module draws charts yet).
 - PostgreSQL keeps the password from its first start; changing `POSTGRES_PASSWORD` later requires changing it
   in the database or recreating the volume.
 - `VITE_API_BASE_URL` is fixed at build time; changing it requires rebuilding the frontend image.
 
 ## Next module
 
-Module 14, as defined by the project owner. Not started: waiting for review and approval of Module 13.
+Module 18, as defined by the project owner. Not started: waiting for review and approval of Module 17.

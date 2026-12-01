@@ -323,6 +323,9 @@ class Settings(BaseSettings):
     # (amounts are shown without a currency). The locale is a BCP 47 tag such as en-US or de-DE.
     business_currency: str = ""
     business_locale: str = "en-US"
+    # Module 17: how often the API process applies the audit and usage retention periods set by an
+    # administrator (Retention settings). 0 disables the automatic run (the manual one stays).
+    audit_retention_interval_seconds: int = Field(default=21_600, ge=0, le=604_800)
 
     @field_validator(
         "database_url",

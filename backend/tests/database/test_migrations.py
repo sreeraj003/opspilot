@@ -48,6 +48,7 @@ QUERY_EXECUTION_TABLES = {"sql_execution_records", "sql_query_result_metadata", 
 ANSWER_TABLES = {"ai_answer_records", "ai_answer_events"}
 VISUALIZATION_TABLES = {"ai_visualizations", "ai_visualization_events"}
 EXPORT_TABLES = {"export_jobs", "export_events"}
+ADMIN_TABLES = {"admin_audit_events", "installation_secrets"}
 
 
 def test_alembic_ini_contains_no_database_url() -> None:
@@ -57,22 +58,23 @@ def test_alembic_ini_contains_no_database_url() -> None:
 def test_single_linear_history_starting_with_application_settings() -> None:
     script = ScriptDirectory.from_config(alembic_config("postgresql://unused@localhost/unused_test"))
 
-    assert script.get_heads() == ["0013"]
+    assert script.get_heads() == ["0014"]
     revisions = list(script.walk_revisions())
-    assert [r.revision for r in revisions] == ["0013", "0012", "0011", "0010", "0009", "0008", "0007", "0006", "0005", "0004", "0003", "0002", "0001"]
-    assert revisions[0].down_revision == "0012"
-    assert revisions[1].down_revision == "0011"
-    assert revisions[2].down_revision == "0010"
-    assert revisions[3].down_revision == "0009"
-    assert revisions[4].down_revision == "0008"
-    assert revisions[5].down_revision == "0007"
-    assert revisions[6].down_revision == "0006"
-    assert revisions[7].down_revision == "0005"
-    assert revisions[8].down_revision == "0004"
-    assert revisions[9].down_revision == "0003"
-    assert revisions[10].down_revision == "0002"
-    assert revisions[11].down_revision == "0001"
-    assert revisions[12].down_revision is None
+    assert [r.revision for r in revisions] == ["0014", "0013", "0012", "0011", "0010", "0009", "0008", "0007", "0006", "0005", "0004", "0003", "0002", "0001"]
+    assert revisions[0].down_revision == "0013"
+    assert revisions[1].down_revision == "0012"
+    assert revisions[2].down_revision == "0011"
+    assert revisions[3].down_revision == "0010"
+    assert revisions[4].down_revision == "0009"
+    assert revisions[5].down_revision == "0008"
+    assert revisions[6].down_revision == "0007"
+    assert revisions[7].down_revision == "0006"
+    assert revisions[8].down_revision == "0005"
+    assert revisions[9].down_revision == "0004"
+    assert revisions[10].down_revision == "0003"
+    assert revisions[11].down_revision == "0002"
+    assert revisions[12].down_revision == "0001"
+    assert revisions[13].down_revision is None
 
 
 def test_migration_files_follow_the_naming_scheme() -> None:
@@ -92,6 +94,7 @@ def test_migration_files_follow_the_naming_scheme() -> None:
         "2026_11_30_0011_create_answer_generation_tables.py",
         "2026_11_30_0012_create_visualization_tables.py",
         "2026_12_01_0013_create_export_tables.py",
+        "2026_12_01_0014_create_admin_audit_and_settings_tables.py",
     ]
 
 
@@ -134,9 +137,9 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
         assert _tables(engine) == {
             "alembic_version", "application_settings", *AUTH_TABLES, *RBAC_TABLES, *SCHEMA_REGISTRY_TABLES,
             *CONNECTOR_TABLES, *AI_TABLES, *UNDERSTANDING_TABLES, *SQL_GENERATION_TABLES, *SQL_SECURITY_TABLES,
-            *QUERY_EXECUTION_TABLES, *ANSWER_TABLES, *VISUALIZATION_TABLES, *EXPORT_TABLES,
+            *QUERY_EXECUTION_TABLES, *ANSWER_TABLES, *VISUALIZATION_TABLES, *EXPORT_TABLES, *ADMIN_TABLES,
         }
-        assert _current_revision(engine) == "0013"
+        assert _current_revision(engine) == "0014"
         _assert_application_settings_structure(engine)
         _assert_auth_structure(engine)
         _assert_rbac_structure_and_seed(engine)
@@ -150,6 +153,27 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
         _assert_answer_structure(engine)
         _assert_visualization_structure(engine)
         _assert_export_structure(engine)
+        _assert_admin_structure(engine)
+
+        # 0014 (Module 17) removes its permissions, triggers and installation.* settings on downgrade.
+        with engine.connect() as connection:
+            connection.execute(text("INSERT INTO application_settings (id, key, value) VALUES "
+                                    "(gen_random_uuid(), 'installation.query_limits', '{}'::jsonb)"))
+            connection.commit()
+        command.downgrade(config, "0013")
+        assert _tables(engine) == {
+            "alembic_version", "application_settings", *AUTH_TABLES, *RBAC_TABLES, *SCHEMA_REGISTRY_TABLES,
+            *CONNECTOR_TABLES, *AI_TABLES, *UNDERSTANDING_TABLES, *SQL_GENERATION_TABLES, *SQL_SECURITY_TABLES,
+            *QUERY_EXECUTION_TABLES, *ANSWER_TABLES, *VISUALIZATION_TABLES, *EXPORT_TABLES,
+        }
+        with engine.connect() as connection:
+            assert connection.execute(
+                text("SELECT count(*) FROM pg_proc WHERE proname = 'audit_records_protect'")).scalar_one() == 0
+            assert connection.execute(
+                text("SELECT count(*) FROM application_settings WHERE key LIKE 'installation.%'")).scalar_one() == 0
+            assert connection.execute(
+                text("SELECT count(*) FROM permissions WHERE key IN ('audit.read', 'audit.manage', 'usage.read')")
+            ).scalar_one() == 0
 
         # 0013 (exports) adds no permission: it reuses ai.sql.result.export and the settings permissions.
         with engine.connect() as connection:
@@ -180,7 +204,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
             assert connection.execute(
                 text("SELECT count(*) FROM permissions WHERE key = 'ai.visualization.use'")
             ).scalar_one() == 0
-            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 11
+            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 13
             assert connection.execute(
                 text("SELECT count(*) FROM pg_proc WHERE proname LIKE 'ai_visualization%'")
             ).scalar_one() == 0
@@ -195,7 +219,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
             assert connection.execute(
                 text("SELECT count(*) FROM permissions WHERE key = 'ai.answer.generate'")
             ).scalar_one() == 0
-            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 12
+            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 14
             assert connection.execute(
                 text("SELECT count(*) FROM pg_proc WHERE proname LIKE 'ai_answer%'")
             ).scalar_one() == 0
@@ -210,7 +234,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
                 text("SELECT count(*) FROM permissions WHERE key IN ('ai.sql.execute', 'ai.sql.execution.read_all', "
                      "'ai.sql.result.export')")
             ).scalar_one() == 0
-            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 13
+            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 15
             assert connection.execute(
                 text("SELECT count(*) FROM pg_proc WHERE proname LIKE 'sql_execution_records%' "
                      "OR proname LIKE 'sql_execution_events%'")
@@ -225,7 +249,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
             assert connection.execute(
                 text("SELECT count(*) FROM permissions WHERE key IN ('ai.sql.validate', 'ai.sql.security.audit')")
             ).scalar_one() == 0
-            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 14
+            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 16
             assert connection.execute(
                 text("SELECT count(*) FROM pg_proc WHERE proname LIKE 'sql_%approvals_guard' OR proname LIKE 'sql_security%'")
             ).scalar_one() == 0
@@ -237,7 +261,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
         }
         with engine.connect() as connection:
             assert connection.execute(text("SELECT count(*) FROM permissions WHERE key = 'ai.sql.generate'")).scalar_one() == 0
-            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 15
+            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 17
 
         command.downgrade(config, "0006")
         assert _tables(engine) == {
@@ -248,7 +272,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
             assert connection.execute(
                 text("SELECT count(*) FROM permissions WHERE key LIKE 'business_term.%' OR key LIKE 'ai.question.%'")
             ).scalar_one() == 0
-            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 16
+            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 18
 
         command.downgrade(config, "0005")
         assert _tables(engine) == {
@@ -256,7 +280,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
         }
         with engine.connect() as connection:
             assert connection.execute(text("SELECT count(*) FROM permissions WHERE key LIKE 'ai.%'")).scalar_one() == 0
-            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 17
+            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 19
 
         command.downgrade(config, "0004")
         assert _tables(engine) == {
@@ -264,7 +288,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
         }
         with engine.connect() as connection:
             assert connection.execute(text("SELECT count(*) FROM permissions WHERE key LIKE 'connector.%'")).scalar_one() == 0
-            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 18
+            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 20
 
         command.downgrade(config, "0003")
         assert _tables(engine) == {"alembic_version", "application_settings", *AUTH_TABLES, *RBAC_TABLES}
@@ -282,7 +306,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
         assert _current_revision(engine) is None
 
         command.upgrade(config, "head")
-        assert _current_revision(engine) == "0013"
+        assert _current_revision(engine) == "0014"
         _assert_application_settings_structure(engine)
         _assert_auth_structure(engine)
         _assert_rbac_structure_and_seed(engine)
@@ -296,6 +320,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
         _assert_answer_structure(engine)
         _assert_visualization_structure(engine)
         _assert_export_structure(engine)
+        _assert_admin_structure(engine)
     finally:
         engine.dispose()
 
@@ -397,8 +422,8 @@ def _assert_rbac_structure_and_seed(engine: Engine) -> None:
         assert admin_permissions == len(SYSTEM_PERMISSIONS)
         # 1 from 0003, incremented by 0004 (schema), 0005 (connector), 0006 (AI), 0007 (understanding)
         # 0008 (SQL generation), 0009 (SQL security), 0010 (query execution), 0011 (answer generation) and 0012 (visualizations);
-        # 0013 (exports) adds no permission.
-        assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 10
+        # 0013 (exports) adds no permission; 0014 (admin, audit and usage) increments it again.
+        assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 11
         # Only built-in rows: no business roles or permissions are hard-coded.
         assert connection.execute(text("SELECT count(*) FROM roles WHERE NOT is_system")).scalar_one() == 0
         assert connection.execute(text("SELECT count(*) FROM permissions WHERE NOT is_system")).scalar_one() == 0
@@ -594,3 +619,21 @@ def _assert_export_structure(engine: Engine) -> None:
         triggers = set(connection.execute(text("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal")).scalars())
         assert {"trg_export_jobs_fixed_references", "trg_export_events_append_only"} <= triggers
         assert connection.execute(text("SELECT count(*) FROM export_jobs")).scalar_one() == 0
+
+
+def _assert_admin_structure(engine: Engine) -> None:
+    inspector = inspect(engine)
+    events = {c["name"] for c in inspector.get_columns("admin_audit_events")}
+    assert {"event_type", "actor_user_id", "resource_type", "resource_id", "outcome", "details"} <= events
+    assert not events & {"value", "secret", "api_key", "password", "token", "sql"}
+    secrets = {c["name"] for c in inspector.get_columns("installation_secrets")}
+    # Ciphertext only: no column can hold a plaintext secret.
+    assert secrets == {"id", "key", "ciphertext", "updated_by", "created_at", "updated_at"}
+    assert {i["name"] for i in inspector.get_indexes("sql_execution_records")} >= {"ix_sql_execution_records_created_at"}
+    assert {i["name"] for i in inspector.get_indexes("export_jobs")} >= {"ix_export_jobs_created_at"}
+    with engine.connect() as connection:
+        triggers = set(connection.execute(text("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal")).scalars())
+        for table in ("auth_events", "rbac_audit_events", "connector_audit_events", "export_events",
+                      "sql_execution_events", "admin_audit_events"):
+            assert f"trg_{table}_protect_delete" in triggers
+        assert "trg_auth_events_protect_update" in triggers

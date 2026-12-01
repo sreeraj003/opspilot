@@ -8,6 +8,7 @@ from fastapi import APIRouter
 
 from app.api.routes import (
     access,
+    admin,
     ai,
     answers,
     auth,
@@ -52,6 +53,8 @@ api_v1_router.include_router(query_execution.router)
 api_v1_router.include_router(answers.router)
 api_v1_router.include_router(visualizations.router)
 api_v1_router.include_router(exports.router)
+api_v1_router.include_router(admin.router)
+api_v1_router.include_router(admin.installation_router)
 
 api_router = APIRouter()
 api_router.include_router(system.router)

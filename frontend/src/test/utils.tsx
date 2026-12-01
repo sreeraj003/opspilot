@@ -100,6 +100,9 @@ export const ADMIN_PERMISSIONS: Permission[] = [
   "ai.sql.generate",
   "ai.sql.validate",
   "ai.sql.security.audit",
+  "audit.read",
+  "audit.manage",
+  "usage.read",
 ];
 
 export function makeCurrentUser(overrides: Partial<CurrentUser> = {}): CurrentUser {

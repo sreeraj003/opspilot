@@ -138,8 +138,9 @@ environment-only.
   the menus are hidden without the export permission or the data export flag. Small exports download at once; large
   ones show their progress with a cancel button and download when ready.
 - **Export history** (`/admin/exports`): your exports with status, size, expiry, download and cancel, filters and
-  pagination; expired, revoked and failed exports say why. Administrators with `settings:read` see the export
-  settings; `settings:manage` can change them and run cleanup.
+  pagination; expired, revoked and failed exports say why. Since Module 17 the export settings are on the
+  **Exports** tab of Installation settings (`/admin/settings?tab=exports`): `settings:read` sees them,
+  `settings:manage` can change them and run cleanup. Export history links there.
 
 ## Known limitations
 

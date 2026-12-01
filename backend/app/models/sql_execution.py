@@ -113,6 +113,8 @@ class SQLExecutionRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Index("ix_sql_execution_records_user_created", "user_id", "created_at"),
         Index("ix_sql_execution_records_status_created", "execution_status", "created_at"),
         Index("ix_sql_execution_records_generation", "generation_id"),
+        # Module 17: usage monitoring reads executions by time range.
+        Index("ix_sql_execution_records_created_at", "created_at"),
         # One approval can be dispatched to the company API at most once.
         Index(
             "ix_sql_execution_records_one_dispatch_per_approval",

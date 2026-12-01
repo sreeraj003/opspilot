@@ -21,3 +21,7 @@ export const QueryExecutionDetailPage = lazy(() =>
   import("@/pages/QueryExecutionDetailPage").then((m) => ({ default: m.QueryExecutionDetailPage })),
 );
 export const ExportsPage = lazy(() => import("@/pages/ExportsPage").then((m) => ({ default: m.ExportsPage })));
+export const SettingsPage = lazy(() => import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
+export const AuditLogPage = lazy(() => import("@/pages/AuditLogPage").then((m) => ({ default: m.AuditLogPage })));
+export const UsagePage = lazy(() => import("@/pages/UsagePage").then((m) => ({ default: m.UsagePage })));
+export const SystemHealthPage = lazy(() => import("@/pages/SystemHealthPage").then((m) => ({ default: m.SystemHealthPage })));

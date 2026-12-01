@@ -81,6 +81,10 @@ class Permission(StrEnum):
     AI_ANSWER_GENERATE = "ai.answer.generate"
     # Module 15: visualizations of own execution results.
     AI_VISUALIZATION_USE = "ai.visualization.use"
+    # Module 17: audit log explorer, audit retention and usage monitoring.
+    AUDIT_READ = "audit.read"
+    AUDIT_MANAGE = "audit.manage"
+    USAGE_READ = "usage.read"
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,6 +285,29 @@ SYSTEM_PERMISSIONS: tuple[SystemPermissionDefinition, ...] = (
         "Use visualizations",
         "Generate, save, change and delete charts of own query results and start drill-down questions (charts are "
         "built only from results re-authorized with current data permissions).",
+        True,
+    ),
+    # Reading the audit trail is an oversight capability that can be delegated (for example to an
+    # auditor role). Records never contain secrets, and detailed SQL security reasons still need
+    # ai.sql.security.audit.
+    SystemPermissionDefinition(
+        Permission.AUDIT_READ,
+        "View audit log",
+        "Search and inspect the audit log of every area (actor, action, resource, outcome and redacted metadata).",
+        True,
+    ),
+    # Deleting audit records, even by retention, is administrators only.
+    SystemPermissionDefinition(
+        Permission.AUDIT_MANAGE,
+        "Manage audit retention",
+        "Apply the configured audit and usage retention periods, which permanently removes older records.",
+        False,
+    ),
+    SystemPermissionDefinition(
+        Permission.USAGE_READ,
+        "View usage monitoring",
+        "View usage metrics and health: AI requests and reported tokens, query, connector and export statistics, "
+        "active users and recent errors.",
         True,
     ),
 )

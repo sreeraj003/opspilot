@@ -43,6 +43,8 @@ class AuthEvent(UUIDPrimaryKeyMixin, Base):
         Index("ix_auth_events_created_at", "created_at"),
         Index("ix_auth_events_user_id", "user_id"),
         Index("ix_auth_events_event_type", "event_type"),
+        # Module 17: audit search and usage monitoring filter by type within a time range.
+        Index("ix_auth_events_type_created", "event_type", "created_at"),
         {"comment": "Append-only security events. Never contains credentials."},
     )
 

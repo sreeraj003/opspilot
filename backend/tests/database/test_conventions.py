@@ -51,6 +51,8 @@ def test_all_application_models_share_one_metadata() -> None:
         "ai_visualization_events",
         "export_jobs",
         "export_events",
+        "admin_audit_events",
+        "installation_secrets",
     }
 
 
