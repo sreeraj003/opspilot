@@ -3,6 +3,7 @@ import {
   BrainCircuit,
   Cable,
   Database,
+  FileDown,
   FileCode2,
   History,
   Home,
@@ -73,6 +74,13 @@ export const navigation: NavSection[] = [
       },
       { id: "sql-generation", label: "SQL generation", to: "/admin/sql-generation", icon: FileCode2, permission: "ai.sql.generate" },
       { id: "sql-executions", label: "Query executions", to: "/admin/sql-executions", icon: History, permission: "ai.sql.execute" },
+      {
+        id: "exports",
+        label: "Export history",
+        to: "/admin/exports",
+        icon: FileDown,
+        anyPermission: ["ai.sql.result.export", "settings:read"],
+      },
     ],
   },
 ];

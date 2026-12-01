@@ -13,6 +13,7 @@ from app.api.routes import (
     auth,
     business_terms,
     connectors,
+    exports,
     health,
     permissions,
     query_execution,
@@ -50,6 +51,7 @@ api_v1_router.include_router(sql_security.router)
 api_v1_router.include_router(query_execution.router)
 api_v1_router.include_router(answers.router)
 api_v1_router.include_router(visualizations.router)
+api_v1_router.include_router(exports.router)
 
 api_router = APIRouter()
 api_router.include_router(system.router)

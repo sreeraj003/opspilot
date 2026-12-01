@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { formatCell } from "@/features/queryExecution/labels";
+import { makeExportOptions } from "@/test/exportFixtures";
 import { EXECUTION_ID, makeExecution, makeFailure, makePage, makeSummary } from "@/test/queryExecutionFixtures";
 import { GENERATION_ID, makeGeneration, makeUnderstanding } from "@/test/sqlGenerationFixtures";
 import { APPROVAL_ID, makeApproval, makeValidation } from "@/test/sqlSecurityFixtures";
@@ -122,11 +123,22 @@ describe("query execution", () => {
 
   it("shows SQL only when the server returns it and export only when permitted", async () => {
     const visible = makeExecution({ sql: "SELECT 1 AS x", sql_visible: true, can_export: true });
-    renderRoute("/admin/sql-generation", api({ [EXECUTE]: () => jsonResponse(visible), [DETAIL]: () => jsonResponse(visible) }), exporter);
+    renderRoute(
+      "/admin/sql-generation",
+      api({
+        [EXECUTE]: () => jsonResponse(visible),
+        [DETAIL]: () => jsonResponse(visible),
+        "GET /api/v1/exports/options": () => jsonResponse(makeExportOptions()),
+      }),
+      exporter,
+    );
     const { user, panel } = await approve();
     await user.click(within(panel).getByRole("button", { name: /Run query/ }));
     expect(await within(panel).findByLabelText("Executed SQL")).toHaveTextContent("SELECT 1 AS x");
-    expect(within(panel).getByRole("button", { name: /Export CSV/ })).toBeInTheDocument();
+    await user.click(await within(panel).findByRole("button", { name: /^Export/ }));
+    for (const name of ["Result data as CSV", "Result data as Excel", "Result data as PDF", "Full report as PDF"]) {
+      expect(screen.getByRole("menuitem", { name })).toBeInTheDocument();
+    }
   });
 });
 

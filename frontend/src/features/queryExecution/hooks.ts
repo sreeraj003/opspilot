@@ -46,8 +46,3 @@ export function useExecutionHistory(query: ExecutionQuery) {
     placeholderData: keepPreviousData,
   });
 }
-
-export function useExportExecution() {
-  const client = useApiClient();
-  return useMutation({ mutationFn: (executionId: string) => api.exportExecution(client, executionId) });
-}

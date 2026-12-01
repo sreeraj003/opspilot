@@ -20,3 +20,4 @@ export const QueryExecutionsPage = lazy(() => import("@/pages/QueryExecutionsPag
 export const QueryExecutionDetailPage = lazy(() =>
   import("@/pages/QueryExecutionDetailPage").then((m) => ({ default: m.QueryExecutionDetailPage })),
 );
+export const ExportsPage = lazy(() => import("@/pages/ExportsPage").then((m) => ({ default: m.ExportsPage })));

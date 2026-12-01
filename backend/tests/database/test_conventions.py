@@ -49,6 +49,8 @@ def test_all_application_models_share_one_metadata() -> None:
         "ai_answer_events",
         "ai_visualizations",
         "ai_visualization_events",
+        "export_jobs",
+        "export_events",
     }
 
 

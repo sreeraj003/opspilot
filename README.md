@@ -505,6 +505,26 @@ bar, point or slice into a new question that is generated, validated and approve
 
 Rules, limits and examples: [docs/VISUALIZATION.md](docs/VISUALIZATION.md).
 
+## Exports and reports
+
+**Export** menus on a query result, an answer and each chart create files from content you can already see: the result
+as CSV, Excel or PDF, the answer as PDF, a chart as PDF or PNG, or a combined report (question, answer, key metrics,
+charts and table) as PDF. The backend loads the stored, re-authorized content itself (requests carry ids only), keeps
+values exact with the company currency, locale and timezone, and checks permissions again at download. Exporting needs
+`ai.sql.result.export` and the data permission's export flag in addition to view access. Large exports run in the
+background; files are private to their owner and deleted after `EXPORT_RETENTION_HOURS`. **Export history**
+(`/admin/exports`) lists your exports; administrators adjust limits and retention there.
+
+| Endpoint (under `/api/v1`) | Permission | Purpose |
+| --- | --- | --- |
+| `POST /exports` | export + view (+ answer or chart use) | Create an export |
+| `GET /exports`, `GET /exports/{id}`, `GET /exports/{id}/status`, `POST /exports/{id}/cancel` | `ai.sql.result.export` | History, details, polling, cancel |
+| `GET /exports/{id}/download` | re-checked at download | Download your file |
+| `GET /exports/options` | authenticated | What you can export |
+| `GET`/`PUT /exports/config`, `POST /exports/cleanup` | `settings:read` / `settings:manage` | Limits, retention, cleanup |
+
+Formats, limits, configuration and examples: [docs/EXPORTS.md](docs/EXPORTS.md).
+
 ## Application database
 
 OpsPilot's own PostgreSQL 16 database (never the company's business database). The backend uses async SQLAlchemy 2.x

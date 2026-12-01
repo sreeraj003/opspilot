@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { answerText } from "@/features/answers/labels";
 import { ExecutionResultView } from "@/features/queryExecution/ExecutionResultView";
 import { ANSWER_ID, REGENERATED_ID, makeAnswerList, makeAnswerView, makeBusinessAnswer } from "@/test/answerFixtures";
+import { EXPORT_ID, makeExportJob, makeExportOptions } from "@/test/exportFixtures";
 import { EXECUTION_ID, makeExecution, makeFailure } from "@/test/queryExecutionFixtures";
 import { errorResponse, jsonResponse, makeCurrentUser, renderWithProviders, routeFetch } from "@/test/utils";
 import type { QueryExecutionResult } from "@/types/queryExecution";
@@ -213,5 +214,30 @@ describe("answer panel", () => {
     setup({}, makeExecution({ is_own: false }));
     await screen.findByRole("table", { name: "Query result" });
     await waitFor(() => expect(screen.queryByRole("region", { name: "Answer" })).not.toBeInTheDocument());
+  });
+
+  it("exports the answer as a PDF by id when the user may export", async () => {
+    const exporter = makeCurrentUser({ permissions: ["ai.sql.execute", "ai.answer.generate", "ai.sql.result.export"] });
+    const fetchImpl = routeFetch({
+      [LIST]: () => jsonResponse(makeAnswerList()),
+      [GENERATE]: () => jsonResponse(makeAnswerView()),
+      "GET /api/v1/exports/options": () => jsonResponse(makeExportOptions()),
+      "POST /api/v1/exports": () => jsonResponse(makeExportJob({ status: "pending", processing_mode: "background", downloadable: false, cancellable: true }), 202),
+      [`GET /api/v1/exports/${EXPORT_ID}`]: () => jsonResponse(makeExportJob({ status: "running", downloadable: false })),
+    });
+    renderWithProviders(<ExecutionResultView result={makeExecution({ can_export: true })} />, fetchImpl, exporter);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Generate answer/ }));
+    const article = await screen.findByRole("article", { name: "Business answer" });
+    await user.click(await within(article).findByRole("button", { name: /Export answer/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "This answer as PDF" }));
+    await waitFor(() => expect(fetchImpl.mock.calls.some(([url, init]) => init?.method === "POST" && String(url).endsWith("/api/v1/exports"))).toBe(true));
+    const sent = fetchImpl.mock.calls.find(([url, init]) => init?.method === "POST" && String(url).endsWith("/api/v1/exports"))!;
+    expect(JSON.parse(String(sent[1]?.body))).toEqual({ source_type: "answer", format: "pdf", answer_id: ANSWER_ID });
+  });
+
+  it("offers no answer export without the export permission", async () => {
+    const { article } = await generated({ [GENERATE]: () => jsonResponse(makeAnswerView()) }, makeExecution({ can_export: true }));
+    expect(within(article).queryByRole("button", { name: /Export answer/ })).not.toBeInTheDocument();
   });
 });

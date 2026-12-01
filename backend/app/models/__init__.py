@@ -11,6 +11,7 @@ from app.models.application_setting import ApplicationSetting
 from app.models.auth_event import AuthEvent
 from app.models.business_term import BusinessTerm, QuestionUnderstandingEvent
 from app.models.connector import ConnectorAuditEvent, ExternalAPIConnector
+from app.models.export_job import ExportEvent, ExportJob
 from app.models.password_reset_token import PasswordResetToken
 from app.models.rbac import (
     AuthorizationState,
@@ -46,6 +47,8 @@ __all__ = [
     "BusinessIntentRecord",
     "BusinessTerm",
     "ConnectorAuditEvent",
+    "ExportEvent",
+    "ExportJob",
     "ExternalAPIConnector",
     "PasswordResetToken",
     "PermissionDefinition",

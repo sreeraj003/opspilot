@@ -7,6 +7,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { TextField } from "@/components/ui/Field";
 import { Select } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/toastContext";
+import { ExportMenu, type ExportChoice } from "@/features/exports/ExportMenu";
 import { usePermissions } from "@/features/permissions/permissionsContext";
 import { DrillDownDialog } from "@/features/visualizations/DrillDownDialog";
 import { ChartContainer } from "@/features/visualizations/components/ChartContainer";
@@ -112,6 +113,19 @@ export function VisualizationView({
     }
   };
   const persisting = save.isPending || update.isPending;
+
+  // Exports use the saved chart (by id) or the server's recommended chart of this type; the server re-validates it
+  // against the re-authorized result. Local, unsaved changes are not part of an export.
+  const canExport = result.can_export && hasPermission("ai.sql.result.export");
+  const changed = config !== original;
+  const exportedType = changed ? original.chart_type : config.chart_type;
+  const exportTarget = savedId ? { visualization_id: savedId } : { execution_id: config.execution_id, chart_type: exportedType };
+  const exportChoices: ExportChoice[] = [
+    { id: "pdf", label: "Chart as PDF", request: { source_type: "visualization", format: "pdf", ...exportTarget } },
+    ...(exportedType === "table"
+      ? []
+      : [{ id: "png", label: "Chart as PNG image", request: { source_type: "visualization" as const, format: "png" as const, ...exportTarget } }]),
+  ];
   const persistError = save.error ?? update.error;
 
   const toolbar = (
@@ -145,6 +159,7 @@ export function VisualizationView({
       <Button size="sm" variant="secondary" onClick={() => setSaving(true)}>
         <Save aria-hidden="true" className="h-4 w-4" /> {savedId ? "Save changes" : "Save"}
       </Button>
+      {canExport && <ExportMenu choices={exportChoices} note={changed ? `Exports the ${savedId ? "saved" : "recommended"} chart. Save first to include your changes.` : undefined} />}
     </>
   );
 

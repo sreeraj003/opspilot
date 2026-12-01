@@ -2,15 +2,114 @@
 
 ## Current module
 
-**Module 15: Analytics visualization and interactive charts.** Implemented and verified on 2026-11-30.
-Awaiting the project owner's review. Module 16 has not been started.
+**Module 16: Data export and report generation.** Implemented and verified on 2026-12-01. Awaiting the project
+owner's review. Module 17 has not been started.
 
-Built on `main` with Modules 01 to 13 merged. **Module 14 (chat interface) is not on `main`**, so, as the project
-owner chose, charts, drill-down and saved visualizations attach to the existing execution result view; the
-`VisualizationPanel` takes only a delivered result, so Module 14's chat can embed it later. Changes to earlier modules
-are additive or consolidating: Module 04 gains the `ai.visualization.use` system permission; Module 13's answer panel no
-longer draws its own chart (`AnswerChart` and `chartData` are removed, charts now live in one place); the UI kit's
-`Dialog` gains a `full` size and the design tokens gain an 8-slot chart palette. Earlier records are kept below.
+Built on `main` with Modules 01 to 13 and 15 merged. **Module 14 (chat interface) is not on `main`**, so export actions
+attach to the execution result view, the answer panel and each visualization. Changes to earlier modules are additive:
+the result view's Module 12 "Export CSV" button is replaced by the Module 16 export menu (the Module 12 CSV endpoint
+stays for API compatibility); the answer panel and visualization toolbar gain export menus; the navigation gains
+**Export history**. No permission was added: exports reuse `ai.sql.result.export`, and export settings reuse
+`settings:read` / `settings:manage`. Earlier records are kept below.
+
+## Module 16: what was implemented
+
+References: [docs/EXPORTS.md](docs/EXPORTS.md), ARCHITECTURE.md section 16, README "Exports and reports".
+
+**Exports come from persisted, re-authorized content.** A request names an execution, answer or saved visualization by
+id and a format; the server loads the content through Modules 12, 13 and 15 and never accepts SQL, rows, chart data,
+file names or paths.
+
+- **Package** `backend/app/exports/`: `config.py` (limits, administrator overrides in `exports.config`), `schemas.py`,
+  `sources.py` (`ExportSourceLoader`), `document.py`, `formatting.py`, `generators/` (CSV, XLSX with openpyxl, PDF
+  with ReportLab, PNG charts with Matplotlib), `storage.py`, `service.py` (`ExportService`), `runner.py` (background
+  jobs and cleanup), `factory.py`; routes in `app/api/routes/exports.py`; tests in `backend/tests/exports/`.
+- **Content and formats**: query results (CSV, Excel, PDF), business answers (PDF), charts (PDF, PNG; saved or
+  recommended), combined reports (PDF: question, answer, key metrics, charts, result table; sections optional).
+- **Security**: authentication and backend authorization on every call; export permission checked separately from
+  view permission, plus the data permission's export flag; current column and row restrictions applied through the
+  Module 12 delivery; owner-only jobs and files (others get 404); permissions re-checked when a background job starts
+  and at every download (revoked exports lose their file); unpredictable 256-bit file keys, strict path checks, no
+  symlinks, SHA-256 verification; attachments with `no-store`, `nosniff` and a sandbox CSP; audit of request,
+  generation, failure, denial, download, cancel, expiry, revocation, deletion and configuration changes, with no
+  values in audit rows or logs.
+- **Limits and processing**: row limit, file size limit, generation time limit, PDF table row cap, in-progress and
+  rate limits, enabled formats; small exports are immediate, large ones run in the background with status polling and
+  cancel; retention with automatic expiry, cleanup of expired, interrupted and orphan files.
+- **Formatting**: exact values with the company locale, currency and timezone; typed Excel cells with number formats
+  (values over 15 significant digits kept as text); missing values never shown as zero; partial results, empty
+  results, long text and large tables handled and stated; generation date, user and context in every document.
+- **Frontend**: `features/exports/` (`ExportMenu`, hooks, labels), menus on the result view, answer panel and
+  visualizations, **Export history** page (`/admin/exports`) with status, download, cancel, filters, pagination,
+  expired/revoked/failed explanations and, for administrators, export settings and cleanup.
+
+### Tables
+
+`export_jobs`, `export_events`.
+
+### Migrations
+
+`0013_create_export_tables` (`2026_12_01_0013_create_export_tables.py`): both tables with checks, foreign keys and
+indexes; a trigger that keeps a job's owner and content references fixed and an append-only trigger on events.
+`downgrade()` drops them and removes the `exports.config` setting.
+
+### API endpoints (under `/api/v1/exports`)
+
+`POST /exports`; `GET /exports`; `GET /exports/options`; `GET /exports/{id}`; `GET /exports/{id}/status`;
+`POST /exports/{id}/cancel`; `GET /exports/{id}/download`; `GET /exports/config`; `PUT /exports/config`;
+`POST /exports/cleanup`. Permissions per endpoint are in [docs/EXPORTS.md](docs/EXPORTS.md).
+
+### New configuration and dependencies
+
+New settings, in `.env.example` and `docker-compose.yml`: `EXPORT_STORAGE_DIR`, `EXPORT_RETENTION_HOURS` (24),
+`EXPORT_MAX_ROWS` (100000), `EXPORT_MAX_FILE_BYTES` (50 MiB), `EXPORT_MAX_GENERATION_SECONDS` (60),
+`EXPORT_PDF_MAX_TABLE_ROWS` (500), `EXPORT_BACKGROUND_THRESHOLD_ROWS` (2000), `EXPORT_MAX_ACTIVE_PER_USER` (3),
+`EXPORT_RATE_LIMIT_PER_USER` (20/min), `EXPORT_CLEANUP_INTERVAL_SECONDS` (300). Docker: an `export_data` volume at
+`/app/exports` and `MPLCONFIGDIR=/tmp/matplotlib`.
+
+Backend dependencies: `openpyxl==3.1.5`, `reportlab==5.1.2`, `matplotlib==3.11.2`; test-only `pypdf==7.2.0`.
+No new frontend dependencies.
+
+### Commands executed and results (Module 16)
+
+| Command | Result |
+| --- | --- |
+| `pytest -q` with `TEST_DATABASE_URL` (PostgreSQL 16) | **1296 passed, 1 skipped** (1255 before; 41 added; the skip is the opt-in live AI test) |
+| `pytest -q tests/exports` | **41 passed** (19 generator unit tests; 22 PostgreSQL API tests) |
+| `alembic upgrade head`, `alembic check`, `alembic downgrade -1`, `alembic upgrade head` | OK (`0012 → 0013`, no drift, back to `0012`, up again; also covered by `tests/database/test_migrations.py`) |
+| `npx vitest run` | **308 passed** in 41 files (296 before; 12 added) |
+| `npx tsc -b` | OK, no errors |
+| `npm run lint` | OK, 0 errors, 0 warnings |
+| `npm run build` | OK |
+
+Earlier tests updated (not weakened): migration head, revision chain, file list and downgrade steps for 0013, with a
+new structure check that export tables hold no rows, SQL or paths; table conventions for the new tables; the query
+execution page test now opens the export menu instead of the removed "Export CSV" button.
+
+**Backend tests added**: generators (CSV exactness and formula protection, typed XLSX cells, digits beyond Excel
+precision, long values, PDF content, landscape tables, PDF row cap, missing values, partial notices, chart PNGs for every chart
+type, size and time limits) and API tests: every content and format, request shape (no rows, SQL, names or paths),
+empty and missing values, export vs view permission, data export flag, answer and chart permissions, hidden columns
+and restricted rows, other users (404 on create, status, download and cancel), revocation between generation and
+download, expired and invalid ids, row and file size limits, background jobs, permission re-check before a background
+job, cancel, cleanup of expired, interrupted and orphan files, retention configuration, history pagination and
+filters, audit events and log redaction.
+
+**Frontend tests added**: export menu (formats offered by the server only, ids-only requests, immediate download,
+hidden without permission, background progress and download, cancel, permission and failure messages), answer and
+chart export menus, export history (states, download, cancel, expired download, filters, access gate) and export
+settings for administrators.
+
+### Known limitations (Module 16)
+
+- Background exports run as tasks in the API process; a restart ends running jobs (cleanup marks them
+  `EXPORT_INTERRUPTED`). Multiple backend processes must share `EXPORT_STORAGE_DIR`.
+- Revocation follows Module 12's permission fingerprint: any authorization revision change (even an unrelated role
+  change) withholds earlier results, so exports generated before it are revoked at download.
+- PDF/PNG fonts (DejaVu) cover Latin, Greek and Cyrillic; other scripts may not render.
+- PDF tables are capped (`EXPORT_PDF_MAX_TABLE_ROWS`); CSV and Excel hold the full result.
+- Chart exports use the saved configuration or the recommended chart; unsaved local changes are not exported.
+- Exports need the Module 12 result payload, which is kept for `AI_SQL_EXEC_RESULT_RETENTION_MINUTES`.
 
 ## Module 15: what was implemented
 
