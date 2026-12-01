@@ -110,9 +110,11 @@ network access, system and administrative functions, sleeps, locks, sequences, r
 
 Module 04 decides; the guard asks with the exact references of the parsed query. Explicit deny wins, expired and
 revoked grants are ignored, no grant means deny, and the result is fresh for every validation and again at
-execution time. A **permission fingerprint** (SHA-256 of the canonical decision: allowed columns, row filters, SQL
-visibility, revision) is stored with the approval; any change in permissions changes it and invalidates the
-approval at the execution boundary.
+execution time. A **permission fingerprint** (SHA-256 of the canonical decision for this user: matched permission
+keys, allowed and denied columns, operations, row filters, SQL visibility) is stored with the approval; any change in
+this user's permissions changes it and invalidates the approval at the execution boundary. The installation-wide
+authorization revision is not part of it (since Module 19), so an unrelated change, such as another user's new role,
+does not invalidate approvals, results, answers or exports.
 
 Row filters use the Module 04 DSL: `{column, operator, value, value_type}` conditions and `{logic: and|or|not,
 conditions: [...]}` groups. Operators: `equals`, `not_equals`, `greater_than`, `greater_than_or_equal`,

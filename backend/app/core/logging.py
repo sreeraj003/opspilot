@@ -81,6 +81,10 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, default=str)
 
 
+# Third-party HTTP client loggers whose INFO/DEBUG records contain full request URLs (see configure_logging).
+QUIET_HTTP_LOGGERS = ("httpx", "httpcore", "hpack")
+
+
 def configure_logging(level: str) -> None:
     """Install a single JSON stdout handler on the root logger and align uvicorn's loggers."""
     handler = logging.StreamHandler(sys.stdout)
@@ -97,3 +101,10 @@ def configure_logging(level: str) -> None:
         uvicorn_logger.handlers.clear()
         uvicorn_logger.propagate = True
     logging.getLogger("uvicorn.access").disabled = True
+
+    # HTTPX logs every request line at INFO, including the full URL. A connector request carries the
+    # approved SQL (with row-filter values and other literals) in its query string, so these loggers
+    # must never emit below WARNING, whatever LOG_LEVEL is. The application logs its own safe events.
+    quiet_level = max(logging.WARNING, root.getEffectiveLevel())
+    for name in QUIET_HTTP_LOGGERS:
+        logging.getLogger(name).setLevel(quiet_level)

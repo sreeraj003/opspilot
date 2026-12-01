@@ -55,3 +55,24 @@ def test_requests_are_logged_with_correlation_id(client: TestClient, caplog: pyt
     assert record.status_code == 200  # type: ignore[attr-defined]
     assert "should-not-be-logged" not in caplog.text
     assert response.headers["X-Request-ID"]
+
+
+@pytest.mark.parametrize("level", ["DEBUG", "INFO", "WARNING"])
+def test_http_client_request_lines_are_never_logged(level: str) -> None:
+    """Regression (Module 19): httpx logs each request URL at INFO, and a connector URL carries the
+    approved SQL with its literals (row-filter values) in the query string."""
+    from app.core.logging import QUIET_HTTP_LOGGERS, configure_logging
+
+    root = logging.getLogger()
+    saved = (list(root.handlers), root.level)
+    try:
+        configure_logging(level)
+        for name in QUIET_HTTP_LOGGERS:
+            logger = logging.getLogger(name)
+            assert not logger.isEnabledFor(logging.INFO), name
+            assert logger.isEnabledFor(logging.WARNING), name
+    finally:
+        root.handlers[:] = saved[0]
+        root.setLevel(saved[1])
+        for name in QUIET_HTTP_LOGGERS:
+            logging.getLogger(name).setLevel(logging.NOTSET)

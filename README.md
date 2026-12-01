@@ -731,6 +731,22 @@ Safety: pytest stops if the test database's name does not contain `test`, or if 
 scratch database (the test user needs `CREATEDB`, which the test container's user has). Stop the container with
 `docker compose -f docker-compose.test.yml down` (its data is discarded).
 
+#### End-to-end and security regression tests (Module 19)
+
+`tests/e2e/` runs the whole business-question workflow through the public API (administrator setup, users, roles,
+dynamic permissions, schema, connector, AI provider, question, SQL, guard, execution, answer, charts, export, audit,
+usage, restart) and cross-module security attacks. The company GET API is simulated by `tests/e2e/company_api.py`,
+which **really executes** the approved SQL on a small sample database, so a row-level security bypass would show up
+as rows the user must not see. No company database or AI key is needed:
+
+```bash
+cd backend
+pytest tests/e2e
+```
+
+For a manual or browser walkthrough without an AI key or company API, `python -m tests.e2e.demo_server` starts the
+real backend with a simulated provider and company API (see the module docstring; development only).
+
 ### Frontend
 
 ```bash
