@@ -2,15 +2,119 @@
 
 ## Current module
 
-**Module 17: Admin settings, audit and usage monitoring.** Implemented and verified on 2026-12-01. Awaiting the
-project owner's review. Module 18 has not been started.
+**Module 18: Production deployment and independent installation.** Implemented and verified on 2026-12-01. Awaiting
+the project owner's review. Module 19 has not been started.
 
-Built on `main` with Modules 01 to 13, 15 and 16 merged (**Module 14, chat, is not on `main`**, so conversation
-retention is reported as not applicable). Changes to earlier modules are additive: `SettingsDep` now resolves to the
-effective settings (environment plus validated administrator overrides), `require_permission` records permission
-denials, every audit table gains a database trigger that blocks changes, Module 16's export settings card moves from
-Export history to the new Settings page, and the settings endpoints of Module 03 audit their changes. Earlier records
-are kept below.
+Built on `main` with Modules 01 to 13 and 15 to 17 merged (**Module 14, chat, is still not on `main`**). Working
+modules were not rebuilt; changes to them are additive (production-only validation, a new CLI module, rotation of
+Module 17 secrets, a migration lock, an image entrypoint). Earlier records are kept below.
+
+## Module 18: what was implemented
+
+References: [docs/deployment/](docs/deployment/) (INSTALLATION, PRODUCTION, ENVIRONMENT, SECURITY, BACKUP_RESTORE,
+UPGRADE, TROUBLESHOOTING), README "Production installation", ARCHITECTURE.md section 18a.
+
+- **Production stack** (`docker-compose.prod.yml`): Caddy 2.10 reverse proxy (only published service; HTTPS via Let's
+  Encrypt, its internal CA or your certificate; HTTP→HTTPS; security headers and CSP; body size and timeouts), backend,
+  frontend, PostgreSQL 16 with `postgres_data`, `export_data`, `caddy_data` volumes; internal `data`, `edge_api`,
+  `edge_web` networks plus a backend-only `egress`; health checks and `depends_on: service_healthy`;
+  `restart: unless-stopped`; configurable CPU/memory limits; rotated JSON logs; read-only root filesystems,
+  `cap_drop: ALL`, `no-new-privileges`. Same-origin app and API (`VITE_API_BASE_URL=/`), API docs not routed.
+- **Images**: backend entrypoint (`serve` / `migrate` / any command) validates configuration, waits for the database,
+  then migrates (development) or checks the schema (production) before starting one uvicorn worker with trusted proxy
+  headers; frontend on `nginx-unprivileged` (uid 101) with `/healthz` and no-cache HTML. Optional `BUILD_CA_FILE`
+  BuildKit secret for TLS-intercepting proxies (never stored in images); development Compose uses it too.
+- **Controlled migrations**: one-shot `migrate` service; all revisions in one transaction under a PostgreSQL advisory
+  lock; `python -m app.cli migration-status` (0 current, 3 pending, 4 database newer than release); the production
+  backend refuses to start on a pending or newer schema.
+- **Configuration**: `.env.production.example` (every application setting plus deployment, resource and backup
+  settings); production validation now also requires `CONNECTOR_ENCRYPTION_KEY`, refuses placeholder `SECRET_KEY`,
+  weak/default/user-name database passwords and non-`https://` origins and frontend URL; `python -m app.cli
+  check-config` (summary without values) and `wait-for-database`. `REFRESH_REUSE_GRACE_SECONDS` added to
+  `.env.example` (it was the one undocumented setting).
+- **Management script** `deploy/opspilot`: `check`, `init-env` (generates `POSTGRES_PASSWORD`, `SECRET_KEY`,
+  `CONNECTOR_ENCRYPTION_KEY`; `.env` mode 600; never overwrites), `install`, `create-admin` (existing Module 03
+  bootstrap), `verify [--login]`, `start`, `stop`, `restart`, `status`, `logs`, `cli`, `migrate`, `backup [--verify
+  --with-exports --with-env --prune]`, `verify-backup`, `restore` (new database then rename; previous kept),
+  `upgrade` (verified backup, `:rollback` images, build, config check, migrate, start; automatic rollback when a
+  migration fails), `rollback`, `uninstall [--delete-data]` (volumes kept unless typed `DELETE <project>`).
+- **Fix found during verification**: `rotate-connector-keys` re-encrypted connector credentials only, so after a key
+  rotation the AI provider keys stored by Module 17 became unreadable. It now also re-encrypts `installation_secrets`
+  (audited as `secrets_rotated`, counts only).
+
+### Files added and changed
+
+Added: `docker-compose.prod.yml`, `.env.production.example`, `deploy/opspilot`, `deploy/Caddyfile`,
+`deploy/no-extra-ca.pem`, `deploy/certs/README.md`, `deploy/trust/README.md`, `backend/docker-entrypoint.sh`,
+`backend/app/cli/operations.py`, `backend/tests/test_deployment_cli.py`, `backend/tests/admin/test_secret_rotation.py`,
+`docs/deployment/*.md` (7 guides).
+
+Changed: `backend/Dockerfile`, `frontend/Dockerfile`, `frontend/nginx.conf`, `docker-compose.yml` (build secret,
+`REFRESH_REUSE_GRACE_SECONDS`), `.env.example`, `.gitignore`, `backend/app/core/config.py`, `backend/app/cli/__main__.py`,
+`backend/app/admin/settings/secrets.py`, `backend/app/models/admin_audit.py`, `backend/migrations/env.py`, tests that
+build production settings (now from a complete valid production base), `README.md`, `ARCHITECTURE.md`, this file.
+
+### Tables and migrations
+
+None. (The migration environment gained an advisory lock; no schema change.)
+
+### Installation and startup commands
+
+```bash
+./deploy/opspilot install --domain opspilot.company.com --tls admin@company.com
+./deploy/opspilot create-admin
+./deploy/opspilot verify --login admin@company.com
+./deploy/opspilot start | stop | restart | status | logs
+./deploy/opspilot backup --verify   |   restore <file>   |   upgrade   |   rollback   |   uninstall [--delete-data]
+```
+
+### Commands executed and results (Module 18)
+
+| Command | Result |
+| --- | --- |
+| `pytest -q` with `TEST_DATABASE_URL` (PostgreSQL 16) | **1395 passed, 1 skipped** (1373 before; 22 added; the skip is the opt-in live AI test) |
+| `npm run lint`, `npx tsc -b`, `npx vitest run`, `npm run build` | OK; **334 passed**; build OK (no frontend source changes) |
+| `shellcheck -S warning deploy/opspilot backend/docker-entrypoint.sh` | clean |
+| `docker compose -f docker-compose.prod.yml --profile tools config -q`, `docker compose config -q` | OK |
+| `docker compose -f docker-compose.prod.yml build` (committed Dockerfiles, sandbox CA via `BUILD_CA_FILE`) | Both images built |
+| `./deploy/opspilot install --domain opspilot.localtest --tls internal` on an empty Docker host (twice, the second with the final code) | Secrets generated, `.env` 600, images built, migrations 0001→0014, all four services healthy in ~35 s |
+| `./deploy/opspilot create-admin` in a pseudo-terminal; second bootstrap attempt | Created, password not echoed; second attempt refused |
+| `./deploy/opspilot verify --login owner@...` | All checks OK: healthy services, valid config, schema current, db/backend unpublished, uid 10001/101, export volume writable, HTTPS with verified internal-CA certificate, health without connection details, CSP/HSTS/nosniff/frame/referrer headers, no `Server`/`Via`, anonymous `/api/v1/auth/me` 401, `/openapi.json` not served, HTTP 308 redirect, sign-in + protected request 200 |
+| Headless Chromium through `https://opspilot.localtest` | Sign-in, reload keeps the session (cookie `Secure; HttpOnly; SameSite=Strict`), Settings / AI provider / Connectors / Export history pages render; only console message is the expected 401 refresh before sign-in; no CSP violations |
+| Client address | Spoofed `X-Forwarded-For: 6.6.6.6` ignored; audit records the address the proxy saw |
+| Docker daemon stopped and started with the stack running (server restart) | All containers back and healthy without intervention; administrator, data and internal CA intact; sign-in OK |
+| `backup --verify`; damaged copy | 216 KB dump, checksum OK, full test restore (43 tables, 0014); damaged file refused by checksum |
+| `restore <file> --yes` after changing a marker row | Safety backup taken, marker back to the backed-up value, previous database kept as `opspilot_before_restore_*` |
+| Existing installation: downgrade to 0013, start backend; then `migrate` | Backend refused (`Migrations are pending`, exit 3); `migrate` took a verified backup and applied 0013→0014 |
+| Failing migration (conflicting table created by hand) | Error reported, transaction rolled back (still 0013, no partial tables), backend stayed stopped |
+| `upgrade`; `rollback --yes`; rollback with a newer schema (`0099`) | Upgrade OK with `:rollback` tags; rollback OK; newer schema refused with restore instructions |
+| AI and connector configuration | `NVIDIA_API_KEY`/`NVIDIA_MODEL`/`CONNECTOR_ALLOWED_HOSTS` reported configured by `check-config`; AI key stored via Settings API encrypted (absent from `pg_dump` and all logs) |
+| Encryption key rotation on the stack (new key, previous key, `cli rotate-connector-keys`, previous removed) | "1 changed"; stored AI key still readable afterwards (was unreadable before the fix) |
+| Documented PostgreSQL password rotation (SECURITY.md) | Applied; backend reconnected; `verify` OK |
+| Module 16 export tests inside the production backend image (read-only root, all caps dropped, uid 10001) | **41 passed** (CSV, Excel, PDF, PNG generation and downloads) |
+| `uninstall` then `install` | Volumes kept; data and administrator back |
+| `uninstall --delete-data` (wrong, then correct confirmation) | Wrong text refused; correct text took a final backup and removed containers, images, volumes; `.env` and backups kept |
+| Secrets in images / logs | No `.env`, CA file or secret variable in the images; database password and API keys absent from every container log |
+
+### Not tested here
+
+- **Let's Encrypt and your-own-certificate TLS modes**: the sandbox has no public DNS; only `tls internal` was exercised.
+- **A real server reboot and systemd**: simulated by stopping and starting the Docker daemon.
+- **A live AI provider and a live company API**: outbound access is blocked in the sandbox. Configuration, encrypted
+  storage and rotation were verified; generation through a real provider and connector was not. End-to-end export of a
+  real query result through the deployed stack was therefore not run; export generation and download were verified by
+  the Module 16 tests running inside the production image.
+- `upgrade` was exercised with the same release (no schema change between builds); a cross-release upgrade was
+  simulated by downgrading the schema to 0013 and migrating.
+- PostgreSQL major-version upgrade (documented as dump and restore).
+
+### Known limitations (Module 18)
+
+- One backend process (in-memory rate limits, approvals and runners); large exports run in the API process.
+- Images are built on each server from source; no registry or signed images.
+- `VITE_API_TIMEOUT_MS` changes need a rebuild; the proxy has no own rate limiting (the application's limits apply).
+- Rolling back after a schema-changing upgrade requires restoring the pre-upgrade backup.
+- The internal-CA mode requires distributing the proxy's root certificate to clients.
 
 ## Module 17: what was implemented
 

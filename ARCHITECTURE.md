@@ -1320,6 +1320,37 @@ section with server validation, write-only key forms, AI test, the Module 16 exp
 history, connector summary), `AuditLogPage`, `UsagePage` and `SystemHealthPage`. The footer shows the installation name
 from `/installation/profile`.
 
+## 18a. Production deployment (Module 18)
+
+One installation per company; no shared database, tenant switching or central service.
+
+```
+proxy (Caddy, :80/:443, TLS + headers) ─edge_api─▶ backend (uvicorn, 1 worker) ─data─▶ db (PostgreSQL 16)
+                                       └edge_web─▶ frontend (nginx-unprivileged)    └egress─▶ AI provider, company API
+migrate (backend image, one-shot) ─data─▶ db
+```
+
+- **Files**: `docker-compose.prod.yml`, `deploy/Caddyfile`, `deploy/opspilot` (bash management script),
+  `.env.production.example`, `backend/docker-entrypoint.sh`, `backend/app/cli/operations.py`, `docs/deployment/`.
+- **Same origin**: the proxy routes `/api/*` and `/health*` to the backend and everything else to the SPA, built with
+  `VITE_API_BASE_URL=/`. The API docs are not routed. CORS is the single `https://` origin.
+- **Entrypoint** (`serve` | `migrate` | any command): `check-config` → `wait-for-database` → migrations
+  (`RUN_MIGRATIONS=true`, development) or `migration-status` (production: refuse pending or newer schemas) → uvicorn
+  with proxy headers from `FORWARDED_ALLOW_IPS` (production `*`: only the proxy can reach the backend).
+- **Migrations**: one-shot `migrate` service; all pending revisions in one transaction under a PostgreSQL advisory
+  lock (`migrations/env.py`); `migration-status` exit codes 0/3/4.
+- **Production validation** (`Settings._validate_production_requirements`): adds `CONNECTOR_ENCRYPTION_KEY`
+  required, no placeholder `SECRET_KEY`, strong non-default database password, `https://` origins and frontend URL.
+- **Hardening**: non-root backend/frontend, read-only root filesystems, `cap_drop: ALL`, `no-new-privileges`, resource
+  limits, rotated JSON logs, internal networks, no published database or backend port.
+- **Key rotation**: `rotate-connector-keys` re-encrypts connector credentials and (new) the Module 17
+  `installation_secrets`, audited as `admin_audit_events.secrets_rotated` (counts only).
+- **Operations**: backup (`pg_dump -Fc` + sha256 + metadata, optional full test restore), restore (into a new
+  database, then rename; the previous database is kept), upgrade (verified backup, `:rollback` image tags, build,
+  config check, migrate, start), rollback, uninstall (volumes kept unless `--delete-data` with typed confirmation).
+- **Unchanged constraints**: in-process rate limits, execution approvals and background runners keep the backend at one
+  process; exports still run in the API process.
+
 ## 18. Planned modular backend architecture
 
 The backend is a modular monolith. Each business module adds its own routes, schemas, services and models in
