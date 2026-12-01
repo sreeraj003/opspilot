@@ -24,6 +24,7 @@ from app.api.routes import (
     system,
     understanding,
     users,
+    visualizations,
 )
 
 API_V1_PREFIX = "/api/v1"
@@ -48,6 +49,7 @@ api_v1_router.include_router(sql_generation.router)
 api_v1_router.include_router(sql_security.router)
 api_v1_router.include_router(query_execution.router)
 api_v1_router.include_router(answers.router)
+api_v1_router.include_router(visualizations.router)
 
 api_router = APIRouter()
 api_router.include_router(system.router)

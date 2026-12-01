@@ -2,7 +2,6 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import { axisFormatter, chartPoints } from "@/features/answers/chartData";
 import { answerText } from "@/features/answers/labels";
 import { ExecutionResultView } from "@/features/queryExecution/ExecutionResultView";
 import { ANSWER_ID, REGENERATED_ID, makeAnswerList, makeAnswerView, makeBusinessAnswer } from "@/test/answerFixtures";
@@ -55,12 +54,14 @@ describe("answer panel", () => {
   it("shows a loading state until the server answers", async () => {
     let release: (r: Response) => void = () => {};
     const pending = new Promise<Response>((resolve) => (release = resolve));
-    const { user } = setup({ [GENERATE]: () => pending });
+    // After generating, the answer list refreshes and the latest answer is read by id.
+    const { user } = setup({ [GENERATE]: () => pending, [DETAIL]: () => jsonResponse(makeAnswerView()) });
     await user.click(await screen.findByRole("button", { name: /Generate answer/ }));
     expect(await screen.findByText(/Generating answer from the result/)).toBeInTheDocument();
     expect(screen.queryByRole("article", { name: "Business answer" })).not.toBeInTheDocument();
     release(jsonResponse(makeAnswerView()));
-    expect(await screen.findByRole("article", { name: "Business answer" })).toBeInTheDocument();
+    // The answer list then refreshes, so the article may re-render once; wait for the settled view.
+    await waitFor(() => expect(screen.getByRole("article", { name: "Business answer" })).toBeInTheDocument());
   });
 
   it("shows server errors", async () => {
@@ -127,34 +128,6 @@ describe("answer panel", () => {
     const { article } = await generated({ [GENERATE]: () => jsonResponse(view) });
     expect(within(article).getAllByText("Corrected").length).toBe(2);
     expect(within(article).getByText("Interpretation")).toBeInTheDocument();
-  });
-
-  it("draws the suggested chart from the delivered rows", async () => {
-    const { article } = await generated({ [GENERATE]: () => jsonResponse(makeAnswerView()) });
-    const figure = await within(article).findByRole("figure", { name: "Chart of revenue by month" });
-    expect(figure).toHaveAttribute("data-chart-type", "line");
-    expect(within(figure).getByText(/from the 2/)).toBeInTheDocument();
-  });
-
-  it("builds chart points only from actual result columns", () => {
-    const result = makeExecution();
-    const chart = makeBusinessAnswer().chart;
-    expect(chartPoints(result, chart)).toEqual([
-      { x: "2026-10", y: 125000.1, exact: "125000.10" },
-      { x: "2026-11", y: 142000, exact: "142000" },
-    ]);
-    expect(chartPoints(result, { chart_type: "bar", x_column: "month", y_column: "profit", reason: "" })).toBeNull();
-    expect(chartPoints(makeExecution({ rows: [{ month: "2026-10", revenue: "1" }] }), chart)).toBeNull();
-    expect(chartPoints(makeFailure(), chart)).toBeNull();
-  });
-
-  it("formats chart axes in the company locale and currency, never assuming one", () => {
-    const euro = axisFormatter({ locale: "de-DE", currency: "EUR", timezone: "Europe/Berlin" }, true)(1_500_000);
-    expect(euro).toContain("€");
-    expect(euro).toContain("1,5");
-    const plain = axisFormatter({ locale: "en-US", currency: null, timezone: "UTC" }, true)(1_500_000);
-    expect(plain).toBe("1.5M");
-    expect(axisFormatter({ locale: "not a locale", currency: null, timezone: "UTC" }, false)(2000)).toBeTruthy();
   });
 
   it("copies the answer with its caveats", async () => {

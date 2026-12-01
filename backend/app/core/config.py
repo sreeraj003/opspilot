@@ -277,6 +277,24 @@ class Settings(BaseSettings):
     ai_answer_max_output_tokens: int = Field(default=1500, ge=256, le=32768)
     # Most result rows sent to the model; facts are always computed from every delivered row.
     ai_answer_max_context_rows: int = Field(default=50, ge=1, le=500)
+    # --- Visualizations (Module 15). See docs/VISUALIZATION.md. --------------------------------
+    # Most points one chart plots; larger results are shown as a table (never silently cut).
+    ai_viz_max_chart_points: int = Field(default=500, ge=10, le=5000)
+    # Most categories in a bar chart, and in a pie or donut chart.
+    ai_viz_max_categories: int = Field(default=50, ge=2, le=500)
+    ai_viz_max_pie_categories: int = Field(default=8, ge=2, le=20)
+    # Most series (measures) drawn in one chart.
+    ai_viz_max_series: int = Field(default=6, ge=1, le=20)
+    # Table rows rendered at once (the table pages through the rest).
+    ai_viz_table_page_size: int = Field(default=50, ge=10, le=500)
+    # Longest label kept in a chart configuration (longer labels are shortened for display only).
+    ai_viz_max_label_length: int = Field(default=60, ge=10, le=200)
+    # Largest serialised configuration accepted or stored, in bytes.
+    ai_viz_max_config_bytes: int = Field(default=32_768, ge=2048, le=262_144)
+    # Saved visualizations per execution and user.
+    ai_viz_max_saved_per_execution: int = Field(default=20, ge=1, le=200)
+    # Generations and drill-downs each user may request per minute.
+    ai_viz_rate_limit_per_user: int = Field(default=30, ge=1, le=1000)
     # Company display conventions, used when the application settings "business.currency" and
     # "business.locale" are not set. The currency is an ISO 4217 code; empty means "not configured"
     # (amounts are shown without a currency). The locale is a BCP 47 tag such as en-US or de-DE.

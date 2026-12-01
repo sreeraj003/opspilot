@@ -1,11 +1,10 @@
 import { Check, Copy, FileCode2, RefreshCw, Sparkles, TableProperties } from "lucide-react";
-import { Suspense, lazy, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { Alert } from "@/components/ui/Alert";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Skeleton, SkeletonText } from "@/components/ui/Skeleton";
-import { chartPoints } from "@/features/answers/chartData";
+import { SkeletonText } from "@/components/ui/Skeleton";
 import { useAnswer, useExecutionAnswers, useGenerateAnswer, useRegenerateAnswer } from "@/features/answers/hooks";
 import { ANSWER_STATUS, CHANGE, CONFIDENCE, TREND, VALIDATION, answerText } from "@/features/answers/labels";
 import { SqlCode } from "@/features/sqlGeneration/SqlCode";
@@ -13,9 +12,6 @@ import type { AnswerView, BusinessAnswer } from "@/types/answers";
 import type { QueryExecutionResult } from "@/types/queryExecution";
 import { errorMessage } from "@/utils/errors";
 import { formatDateTime } from "@/utils/format";
-
-// Recharts is loaded only when an answer has a chart to draw.
-const AnswerChart = lazy(() => import("@/features/answers/AnswerChart").then((module) => ({ default: module.AnswerChart })));
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -232,11 +228,6 @@ function AnswerBody({
       <Trends answer={answer} />
       <Rankings answer={answer} />
       <Distributions answer={answer} />
-      {chartPoints(result, answer.chart) && (
-        <Suspense fallback={<Skeleton className="h-64 w-full" />}>
-          <AnswerChart answer={answer} result={result} />
-        </Suspense>
-      )}
 
       {answer.caveats.length > 0 && (
         <Section title="Caveats">

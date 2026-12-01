@@ -488,6 +488,23 @@ currency and locale (`BUSINESS_CURRENCY`, `BUSINESS_LOCALE`); no currency is ass
 
 Rules, calculations, validation and examples: [docs/ANSWER_GENERATION.md](docs/ANSWER_GENERATION.md).
 
+## Charts
+
+Below a delivered result, **Visualizations** shows charts chosen by fixed rules from the result's columns and values
+(no AI call): bar, line, area, pie or donut, scatter, bars and lines, KPI cards or a table. Charts are drawn from the
+rows already delivered; nothing is queried again. Tooltips, legend toggles, chart-type switching, sorting, category
+and date-range filters (local only), table view, fullscreen and saving are available. **Drill down** turns a selected
+bar, point or slice into a new question that is generated, validated and approved again before it runs.
+
+| Endpoint (under `/api/v1/ai`) | Permission | Purpose |
+| --- | --- | --- |
+| `POST /visualizations/generate` | `ai.visualization.use` + `ai.sql.execute` | Charts for one of your executions |
+| `GET /executions/{id}/visualizations` | same | Saved visualizations of an execution |
+| `POST /visualizations`, `GET`/`PATCH`/`DELETE /visualizations/{id}` | same | Save, open, change, delete |
+| `POST /visualizations/drilldown/options`, `POST /visualizations/drilldown` | same | Drill-down options and follow-up question |
+
+Rules, limits and examples: [docs/VISUALIZATION.md](docs/VISUALIZATION.md).
+
 ## Application database
 
 OpsPilot's own PostgreSQL 16 database (never the company's business database). The backend uses async SQLAlchemy 2.x

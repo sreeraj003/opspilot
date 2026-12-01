@@ -1,5 +1,6 @@
 import { FileCode2 } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
+import { useLocation } from "react-router";
 
 import { Alert } from "@/components/ui/Alert";
 import { Button } from "@/components/ui/Button";
@@ -15,9 +16,11 @@ import { GenerationResult } from "@/features/sqlGeneration/GenerationResult";
 import { useGenerateSql, useRegenerateSql, useUnderstandQuestion } from "@/features/sqlGeneration/hooks";
 import { INTENT_LABELS, STATUS } from "@/features/understanding/labels";
 import { useUnderstandingOptions } from "@/features/understanding/hooks";
+import type { DrillDownState } from "@/features/visualizations/DrillDownDialog";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import type { SqlGeneration } from "@/types/sqlGeneration";
 import type { IntentType, UnderstandingResponse } from "@/types/understanding";
+import type { DrillDownView } from "@/types/visualizations";
 import { errorMessage } from "@/utils/errors";
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -64,6 +67,30 @@ function QuestionSummaryCard({
   );
 }
 
+/**
+ * A follow-up question created from a chart selection (Module 15 drill-down). The server stored it as a new
+ * business intent; SQL is generated for it here and must pass validation and get a new approval before it runs.
+ */
+function DrillDownCard({ drillDown, onGenerate, busy }: { drillDown: DrillDownView; onGenerate: () => void; busy: boolean }) {
+  return (
+    <Card title="Follow-up from a chart" description="Created from a value you selected in a chart. It is a new question with its own security check.">
+      <div className="space-y-3">
+        <dl className="space-y-2 text-sm">
+          <Row label="Question">{drillDown.question}</Row>
+          <Row label="Selected">{drillDown.selection.label}</Row>
+          {drillDown.breakdown && <Row label="Grouped by">{drillDown.breakdown.label}</Row>}
+        </dl>
+        <Alert tone="info">{drillDown.notice}</Alert>
+        <div className="flex justify-end">
+          <Button onClick={onGenerate} loading={busy}>
+            Generate SQL
+          </Button>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 export function SqlGenerationPage() {
   useDocumentTitle("SQL generation");
   const options = useUnderstandingOptions();
@@ -80,6 +107,19 @@ export function SqlGenerationPage() {
   const maxChars = options.data?.max_question_chars ?? 1000;
   const understanding = understand.data;
   const busy = understand.isPending || generate.isPending;
+  const drillDown = (useLocation().state as Partial<DrillDownState> | null)?.drillDown ?? null;
+  const [drillUsed, setDrillUsed] = useState(false);
+
+  const onDrillDown = () => {
+    if (!drillDown) return;
+    setCurrent(null);
+    generate.reset();
+    regenerate.reset();
+    generate.mutate(
+      { intent_id: drillDown.intent_id, schema_source_id: drillDown.schema_source_id },
+      { onSuccess: (result) => { setDrillUsed(true); setCurrent(result); } },
+    );
+  };
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -130,6 +170,7 @@ export function SqlGenerationPage() {
         />
       ) : (
         <div className="space-y-section">
+          {drillDown && !drillUsed && !understanding && <DrillDownCard drillDown={drillDown} onGenerate={onDrillDown} busy={generate.isPending} />}
           <Card title="Ask a question" description="Interpreted and generated with your own data permissions. This uses two or more AI requests.">
             <form onSubmit={onSubmit} noValidate className="space-y-4">
               <FormField label="Schema" required>

@@ -6,8 +6,8 @@ import { Button } from "@/components/ui/Button";
 import { useModalOverlay } from "@/components/ui/useOverlay";
 import { cn } from "@/utils/cn";
 
-type DialogSize = "sm" | "md" | "lg";
-const SIZES: Record<DialogSize, string> = { sm: "sm:max-w-md", md: "sm:max-w-lg", lg: "sm:max-w-2xl" };
+type DialogSize = "sm" | "md" | "lg" | "full";
+const SIZES: Record<DialogSize, string> = { sm: "sm:max-w-md", md: "sm:max-w-lg", lg: "sm:max-w-2xl", full: "sm:max-w-6xl" };
 
 export interface DialogProps {
   open: boolean;

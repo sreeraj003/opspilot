@@ -1,10 +1,11 @@
 import { Download, TableProperties } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { Suspense, lazy, useMemo, useState, type ReactNode } from "react";
 
 import { Alert } from "@/components/ui/Alert";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusIndicator } from "@/components/ui/StatusIndicator";
 import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from "@/components/ui/Table";
 import { AnswerPanel } from "@/features/answers/AnswerPanel";
@@ -19,6 +20,11 @@ import { errorMessage } from "@/utils/errors";
 import { formatDateTime } from "@/utils/format";
 
 export const RESULT_PAGE_SIZE = 25;
+
+// Recharts is loaded only when a result is charted.
+const VisualizationPanel = lazy(() =>
+  import("@/features/visualizations/VisualizationPanel").then((module) => ({ default: module.VisualizationPanel })),
+);
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -155,6 +161,12 @@ export function ExecutionResultView({ result }: { result: QueryExecutionResult }
 
       {delivered && result.is_own && hasPermission("ai.answer.generate") && hasPermission("ai.sql.execute") && (
         <AnswerPanel result={result} resultsAnchor={resultsAnchor} />
+      )}
+
+      {delivered && result.is_own && hasPermission("ai.visualization.use") && hasPermission("ai.sql.execute") && (
+        <Suspense fallback={<Skeleton className="h-72 w-full" />}>
+          <VisualizationPanel result={result} />
+        </Suspense>
       )}
 
       {delivered && result.can_export && hasPermission("ai.sql.result.export") && <ExportButton executionId={result.execution_id} />}

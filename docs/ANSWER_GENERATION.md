@@ -60,7 +60,7 @@ display string produced by the backend formatters. Text fields reject SQL, code 
 | `caveats[]`, `data_limitations[]` | Model caveats that passed validation; backend limitations with `code`, `message`, `severity` |
 | `confidence` | Deterministic (section 6.4), never the model's self-assessment |
 | `validation` | `status` (`verified`, `corrected`, `deterministic`), counts, `regenerated`, issue codes |
-| `chart` | Optional suggestion (`line` / `bar`, `x_column`, `y_column`); the browser plots the delivered rows |
+| `chart` | Optional suggestion (`line` / `bar`, `x_column`, `y_column`); charts themselves are drawn by Module 15 ([VISUALIZATION.md](VISUALIZATION.md)) |
 | `formatting` | Company `locale`, `currency` (or null) and `timezone` used for display text |
 | `row_count`, `truncated`, `generated_at`, `provider`, `model`, `prompt_version` | Context |
 
@@ -235,8 +235,8 @@ The execution result view shows a **Business answer** panel for the user's own d
 `ai.answer.generate` and `ai.sql.execute`. It loads the latest stored answer or offers **Generate answer**, shows a
 loading state and server errors, and renders the direct answer, summary, confidence and validation badges, key
 findings (with interpretation and corrected markers), metrics, comparisons, trends, rankings, distributions, caveats
-and data limitations, with notices for empty and partial results. A Recharts line or bar chart (loaded on demand)
-plots the delivered rows for the backend's suggestion; its tooltip shows the exact value. Actions: **Copy answer**,
+and data limitations, with notices for empty and partial results. Charts of the
+result are drawn by the Visualizations panel (Module 15, [VISUALIZATION.md](VISUALIZATION.md)). Actions: **Copy answer**,
 **Regenerate** (with the count left), **View source query** (only when the server reports SQL visibility) and
 **View results**. All numbers are the backend's display text; the browser does not calculate answer values.
 
