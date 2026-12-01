@@ -1,5 +1,5 @@
 import { Activity, BrainCircuit, RefreshCw } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 
 import { Alert } from "@/components/ui/Alert";
 import { Badge } from "@/components/ui/Badge";
@@ -9,11 +9,13 @@ import { DataTable, type DataTableColumn } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/Layout";
 import { SkeletonText } from "@/components/ui/Skeleton";
 import { StatusIndicator, type StatusTone } from "@/components/ui/StatusIndicator";
+import { categoryLabel, tokens } from "@/features/ai/labels";
+import { Row, TestResult } from "@/features/ai/TestResult";
 import { useAIProviderHealth, useAIProviders, useAIUsage, useTestAIProvider } from "@/features/ai/hooks";
 import { usePermissions } from "@/features/permissions/permissionsContext";
 import { Pagination } from "@/features/rbac/components";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
-import type { AIHealthStatus, AIProvider, AIProviderTestResult, AIUsageRecord } from "@/types/ai";
+import type { AIHealthStatus, AIProvider, AIUsageRecord } from "@/types/ai";
 import { errorMessage } from "@/utils/errors";
 import { formatDateTime, humanize } from "@/utils/format";
 
@@ -24,35 +26,6 @@ const HEALTH: Record<AIHealthStatus, { tone: StatusTone; label: string }> = {
   unhealthy: { tone: "danger", label: "Unreachable" },
   not_configured: { tone: "neutral", label: "Not configured" },
 };
-
-const CATEGORY_LABELS: Record<string, string> = {
-  configuration: "Configuration",
-  authentication: "Authentication rejected",
-  rate_limited: "Rate limited",
-  timeout: "Timed out",
-  connection: "Connection failed",
-  invalid_request: "Request rejected",
-  malformed_response: "Unusable response",
-  unavailable: "Provider unavailable",
-};
-
-function categoryLabel(category: string | null): string {
-  if (!category) return "";
-  return CATEGORY_LABELS[category] ?? humanize(category);
-}
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-0.5 sm:flex-row sm:justify-between sm:gap-4">
-      <dt className="text-fg-muted">{label}</dt>
-      <dd className="min-w-0 break-words text-fg sm:text-right">{children}</dd>
-    </div>
-  );
-}
-
-function tokens(value: number | null): string {
-  return value === null ? "—" : value.toLocaleString();
-}
 
 function ConfigurationCard({ provider, others }: { provider: AIProvider; others: AIProvider[] }) {
   return (
@@ -129,49 +102,6 @@ function HealthCard() {
         </div>
       )}
     </Card>
-  );
-}
-
-function TestResult({ result }: { result: AIProviderTestResult }) {
-  const passed = result.status === "passed";
-  return (
-    <div className="space-y-3 text-sm" role="group" aria-label="Provider test result">
-      <div className="flex flex-wrap items-center gap-2">
-        <StatusIndicator tone={passed ? "success" : "danger"} label={passed ? "Test passed" : "Test failed"} />
-        <span className="text-fg-muted">{result.message}</span>
-      </div>
-      <dl className="space-y-2">
-        {result.error_category && <Row label="Problem">{categoryLabel(result.error_category)}</Row>}
-        {result.model && (
-          <Row label="Model">
-            <span className="font-mono">{result.model}</span>
-          </Row>
-        )}
-        {result.latency_ms !== null && <Row label="Latency">{result.latency_ms} ms</Row>}
-        {result.attempts !== null && result.attempts > 1 && <Row label="Attempts">{result.attempts}</Row>}
-        {result.finish_reason && <Row label="Finish reason">{result.finish_reason}</Row>}
-        {passed && (
-          <Row label="Token usage">
-            {result.usage_available ? (
-              `${tokens(result.input_tokens)} in, ${tokens(result.output_tokens)} out, ${tokens(result.total_tokens)} total`
-            ) : (
-              <span className="text-fg-muted">Not reported by the provider</span>
-            )}
-          </Row>
-        )}
-        {result.response_preview && (
-          <Row label="Reply">
-            <span className="font-mono text-xs">{result.response_preview}</span>
-          </Row>
-        )}
-        {result.request_id && (
-          <Row label="Request id">
-            <span className="font-mono text-xs">{result.request_id}</span>
-          </Row>
-        )}
-        <Row label="Tested">{formatDateTime(result.tested_at)}</Row>
-      </dl>
-    </div>
   );
 }
 

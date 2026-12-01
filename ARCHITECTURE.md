@@ -1255,7 +1255,72 @@ running by a restart and removes orphan files.
 with cancel, permission and expiry messages), used by the execution result view, the answer panel and each
 visualization; `pages/ExportsPage` shows the export history and, for administrators, export settings.
 
-## 17. Planned modular backend architecture
+## 17. Administration, audit and usage monitoring (Module 17)
+
+The full guide (settings, permissions, API, retention, limitations) is [docs/ADMINISTRATION.md](docs/ADMINISTRATION.md).
+This section covers the design.
+
+### 17.1 Effective settings
+
+`Settings` (environment) stays the base and is never modified. Administrator values live in `application_settings`
+under `installation.<section>` (plus the existing `business.*` keys and Module 16's `exports.config`), and API keys in
+`installation_secrets`, encrypted with the Module 07 `CredentialCipher`. `InstallationOverrides` (one per process, on
+`app.state`) loads them, validates every stored value again against the current environment, and builds the effective
+settings with `Settings.model_copy(update=...)`; with no overrides it returns the environment object itself. The result
+is cached for 5 seconds and invalidated when a setting is saved. `SettingsDep` now resolves to the effective settings,
+so every module reads administrator values through the dependency it already used; `EnvironmentSettingsDep` gives the
+raw environment where a ceiling or a secret must come from the environment only.
+
+Field rules come from one registry (`app/admin/settings/fields.py`: `FieldSpec`, `SectionSpec`) that drives
+validation, storage, the API views and the frontend form. Environment values are ceilings (`env_ceiling`), switches can
+be `disable_only`, and the OpenAI-compatible environment key is dropped whenever the base URL differs from the
+environment's, so a stored setting can never send the environment key elsewhere.
+
+### 17.2 Layers
+
+```
+app/admin/
+  ranges.py                 DateRange and resolve_range (bounded, ordered, timezone-aware ranges)
+  settings/fields.py        FieldSpec / SectionSpec registry (bounds, ceilings, storage)
+  settings/secrets.py       InstallationSecretStore (encrypted, write-only API keys)
+  settings/overrides.py     validate_section, load_overrides, build_effective_settings, InstallationOverrides cache
+  settings/service.py       InstallationSettingsService: read, validate, update (audited), keys, AI test
+  audit/redaction.py        redact_metadata / mask_sql_literals (used on write and on read)
+  audit/recorder.py         AdminAuditRecorder (admin_audit_events)
+  audit/sources.py          AuditSource projections of the 12 audit tables (action, actor, outcome mapping)
+  audit/service.py          AuditLogService: bounded UNION ALL search, detail, facets
+  audit/retention.py        AuditRetentionService and the periodic AuditRetentionRunner
+  usage/service.py          UsageMonitoringService: summary, time series, connector health, recent errors
+app/api/routes/admin.py     /admin/settings, /admin/audit, /admin/usage and /installation/profile
+```
+
+### 17.3 Federated audit log
+
+The audit log is not copied into a new table: each module keeps its append-only table, and `AuditSource` maps it to a
+common shape (id, time, action, actor, subject, resource, outcome, request id). A search filters each source with
+its own indexes, orders and limits it to `offset + limit` rows, then merges the branches with `UNION ALL`; the count is
+capped at 10,000. Metadata is loaded only for the detail view, then redacted. Module 17 adds `admin_audit_events` for
+settings changes, key changes (never the value), configuration tests, retention runs and permission denials
+(`require_permission` writes them in a separate session, throttled through the rate limiter).
+
+Migration 0014 adds the trigger function `audit_records_protect()` to all twelve tables: `DELETE` only inside a
+transaction that set `opspilot.audit_retention = on` (the retention service), `UPDATE` only to null a reference.
+
+### 17.4 Usage monitoring
+
+Every figure is an aggregate over persisted records in a bounded range (366 days; hourly series 14 days), using the
+`created_at` indexes (0014 adds the missing ones). `null` means "not measured" and `0` means "measured, none": token
+totals sum only provider-reported counts, averages and rates need at least one record, and time-series buckets come
+from `date_trunc` in the requested timezone, with empty buckets filled in Python. Cost is reported as unavailable.
+
+### 17.5 Frontend
+
+`features/admin/` (hooks, `UsageChart` on Recharts, `StatTile`, range helpers) and four pages: `SettingsPage` (tabs per
+section with server validation, write-only key forms, AI test, the Module 16 export settings moved from Export
+history, connector summary), `AuditLogPage`, `UsagePage` and `SystemHealthPage`. The footer shows the installation name
+from `/installation/profile`.
+
+## 18. Planned modular backend architecture
 
 The backend is a modular monolith. Each business module adds its own routes, schemas, services and models in
 the existing layers:
@@ -1293,7 +1358,7 @@ Planned modules (subject to the project owner's sequencing):
 Rules for every module: route handlers stay thin, logic lives in services, persistence lives in repositories,
 dependencies are injected through `app/api/deps.py`, and no module imports another module's routes.
 
-## 18. SQL security execution pipeline
+## 19. SQL security execution pipeline
 
 Generated SQL is untrusted input. Before anything reaches the company API it passes a pipeline that is
 independent of the LLM and cannot be skipped:

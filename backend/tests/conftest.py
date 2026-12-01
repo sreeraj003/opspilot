@@ -139,6 +139,7 @@ def act_as_installation_admin(app: FastAPI) -> FastAPI:
         return Principal(user=admin, session_id=uuid.uuid4())
 
     app.dependency_overrides[get_current_principal] = principal
+    app.state.test_admin = admin
     return app
 
 

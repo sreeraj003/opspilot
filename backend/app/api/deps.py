@@ -4,6 +4,7 @@ Routes depend on these providers instead of constructing services directly,
 so tests can replace any of them through ``app.dependency_overrides``.
 """
 
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Annotated
 
@@ -11,6 +12,8 @@ from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin.audit.recorder import AdminAuditRecorder
+from app.admin.settings.overrides import InstallationOverrides
 from app.authorization.cache import AuthorizationCache
 from app.authorization.engine import AuthorizationEngine, EngineAuthorizationPolicy
 from app.authorization.policy import PolicyLimits
@@ -33,7 +36,29 @@ from app.services.rbac_service import RbacService
 from app.services.schema_registry_service import SchemaRegistryService
 from app.services.user_service import UserService
 
-SettingsDep = Annotated[Settings, Depends(get_settings)]
+EnvironmentSettingsDep = Annotated[Settings, Depends(get_settings)]
+
+
+def get_installation_overrides(request: Request) -> InstallationOverrides | None:
+    return getattr(request.app.state, "installation_overrides", None)
+
+
+async def get_effective_settings(request: Request, base: EnvironmentSettingsDep) -> Settings:
+    """The environment settings with the administrator's stored overrides applied (Module 17).
+
+    Overrides can only tighten environment limits (see ``app.admin.settings.fields``). Without a
+    database, or before any override is saved, this is the environment settings object itself.
+    """
+    overrides = get_installation_overrides(request)
+    if overrides is None:
+        return base
+    state = request.app.state
+    return await overrides.effective(base, getattr(state, "database", None), getattr(state, "connector_cipher", None))
+
+
+# Every route receives the effective settings. Use EnvironmentSettingsDep only where the
+# environment values themselves are needed (Module 17 settings administration).
+SettingsDep = Annotated[Settings, Depends(get_effective_settings)]
 
 
 def get_database(request: Request) -> Database | None:
@@ -176,15 +201,62 @@ def require_permission(permission: Permission) -> Callable[..., Awaitable[Princi
     """
 
     async def dependency(
+        request: Request,
         principal: CurrentPrincipalDep,
         policy: Annotated[AuthorizationPolicy, Depends(get_authorization_policy)],
     ) -> Principal:
         if not await policy.is_allowed(principal.user, permission):
+            await _record_denial(request, principal, permission)
             raise PermissionDeniedError()
         return principal
 
     dependency.__name__ = f"require_{permission.value.replace(':', '_')}"
     return dependency
+
+
+DENIAL_RECORD_WINDOW_SECONDS = 60
+
+
+async def _record_denial(request: Request, principal: Principal, permission: Permission) -> None:
+    """Audit a refused permission (Module 17): at most once per person, permission and minute.
+
+    Written in its own short transaction so the record survives the refused request. A failure to
+    record is logged and never changes the 403 response.
+    """
+    state = request.app.state
+    database = getattr(state, "database", None)
+    overrides = getattr(state, "installation_overrides", None)
+    if database is None or overrides is None:
+        return
+    try:
+        _, stored = await overrides.snapshot(state.settings, database, getattr(state, "connector_cipher", None))
+        if stored.value("security", "record_permission_denials", True) is False:
+            return
+        limiter: RateLimiter = state.rate_limiter
+        if not limiter.hit(f"audit-denial:{principal.user.id}:{permission.value}", limit=1,
+                           window_seconds=DENIAL_RECORD_WINDOW_SECONDS).allowed:
+            return
+        async with database.session() as session:
+            await AdminAuditRecorder(session).record(
+                "permission_denied", actor_user_id=principal.user.id, outcome="denied", resource_type="permission",
+                resource_id=permission.value, ip_address=request.client.host if request.client else None,
+                details={"method": request.method, "path": request.url.path[:200]},
+            )
+            await session.commit()
+    except Exception as exc:  # noqa: BLE001 - auditing a refusal must never turn it into a 500
+        logging.getLogger("app.audit").warning(
+            "Permission denial could not be recorded", extra={"event": "audit.denial_not_recorded",
+                                                              "error_type": type(exc).__name__})
+
+
+async def get_viewer_permissions(
+    principal: CurrentPrincipalDep, policy: Annotated[AuthorizationPolicy, Depends(get_authorization_policy)]
+) -> frozenset[Permission]:
+    """The caller's system permissions, for services that shape what they return by permission."""
+    return await policy.permissions_for(principal.user)
+
+
+ViewerPermissionsDep = Annotated[frozenset[Permission], Depends(get_viewer_permissions)]
 
 
 def get_user_service(

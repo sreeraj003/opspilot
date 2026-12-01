@@ -6,6 +6,7 @@ import { Drawer } from "@/components/ui/Drawer";
 import { ResponsiveContainer } from "@/components/ui/Layout";
 import { Spinner } from "@/components/ui/Spinner";
 import { minWidth, SIDEBAR_DOCK_BREAKPOINT } from "@/design/tokens";
+import { useInstallationProfile } from "@/features/admin/hooks";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { usePersistentBoolean } from "@/hooks/usePersistentState";
 import { SidebarContent } from "@/layouts/shell/Sidebar";
@@ -27,6 +28,8 @@ export function AppLayout() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const docked = useMediaQuery(minWidth(SIDEBAR_DOCK_BREAKPOINT));
+  // The administrator-chosen installation name; the product name until it loads (or if it cannot).
+  const profile = useInstallationProfile();
 
   // The drawer is for small screens only: close it when the viewport grows.
   useEffect(() => {
@@ -80,7 +83,7 @@ export function AppLayout() {
           </ResponsiveContainer>
         </main>
         <footer className="border-t border-line px-gutter py-4 text-xs text-fg-muted lg:px-gutter-lg">
-          <ResponsiveContainer>OpsPilot AI · AI-powered Business Intelligence Assistant</ResponsiveContainer>
+          <ResponsiveContainer>{profile.data?.installation_name ?? "OpsPilot AI"} · AI-powered Business Intelligence Assistant</ResponsiveContainer>
         </footer>
       </div>
 

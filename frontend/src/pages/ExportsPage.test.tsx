@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { EXPORT_ID, makeExportConfig, makeExportJob, makeExportOptions, makeExportPage } from "@/test/exportFixtures";
+import { EXPORT_ID, makeExportJob, makeExportOptions, makeExportPage } from "@/test/exportFixtures";
 import { errorResponse, jsonResponse, makeAdmin, makeCurrentUser, renderRoute, routeFetch } from "@/test/utils";
 
 const exporter = makeCurrentUser({ permissions: ["ai.sql.execute", "ai.sql.result.export"] });
@@ -84,29 +84,10 @@ describe("export history", () => {
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
-  it("lets administrators change limits and retention", async () => {
-    const fetchImpl = api({
-      "GET /api/v1/exports/config": () => jsonResponse(makeExportConfig()),
-      "PUT /api/v1/exports/config": (init) => {
-        const body = JSON.parse(String(init?.body));
-        return jsonResponse(makeExportConfig({ values: body, customized: true }));
-      },
-      "POST /api/v1/exports/cleanup": () => jsonResponse({ expired: 2, files_deleted: 2, failed_interrupted: 0 }),
-    });
-    renderRoute("/admin/exports", fetchImpl, makeAdmin());
-    const u = userEvent.setup();
-    const form = await screen.findByRole("form", { name: "Export settings" });
-    await u.click(within(form).getByLabelText("PNG image"));
-    const retention = within(form).getByLabelText(/Keep files for/);
-    await u.clear(retention);
-    await u.type(retention, "48");
-    await u.click(within(form).getByRole("button", { name: "Save settings" }));
-    await waitFor(() => expect(fetchImpl.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true));
-    const sent = fetchImpl.mock.calls.find(([, init]) => init?.method === "PUT")!;
-    expect(JSON.parse(String(sent[1]?.body))).toMatchObject({ enabled_formats: ["csv", "xlsx", "pdf"], retention_hours: 48 });
-    expect(await screen.findByText("Customized")).toBeInTheDocument();
-
-    await u.click(within(await screen.findByRole("form", { name: "Export settings" })).getByRole("button", { name: /Clean up/ }));
-    expect(await screen.findByText(/2 expired, 2 files deleted/)).toBeInTheDocument();
+  it("points administrators to the export settings in Installation settings", async () => {
+    renderRoute("/admin/exports", api(), makeAdmin());
+    const link = await screen.findByRole("link", { name: "Installation settings" });
+    expect(link).toHaveAttribute("href", "/admin/settings?tab=exports");
+    expect(screen.queryByRole("form", { name: "Export settings" })).not.toBeInTheDocument();
   });
 });

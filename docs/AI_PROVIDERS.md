@@ -143,8 +143,10 @@ logged. Message objects print as `LLMMessage(role='user', chars=34)`.
 
 If no key is set, the application starts normally; the page shows **Not configured** and which variables are missing.
 
-The key is read from the environment only. It is never stored in the database, returned by any API, shown in the
-browser or logged. To rotate it, change `.env` and restart the backend.
+The key is read from the environment, or (since Module 17) from a key an administrator stored in **Settings → AI
+provider**, encrypted with `CONNECTOR_ENCRYPTION_KEY`. It is never returned by any API, shown in the browser or logged.
+To rotate an environment key, change `.env` and restart the backend; a stored key takes effect within seconds. See
+[ADMINISTRATION.md](ADMINISTRATION.md).
 
 ## 3. Environment variables
 
@@ -234,8 +236,9 @@ It is skipped unless `OPSPILOT_LIVE_AI_TESTS=1` is set and the active provider i
 
 ## 7. Known limitations
 
-- Configuration is environment-only: changing provider, model or key needs a backend restart. There is no database
-  storage of provider configurations, by design for this module.
+- Since Module 17, administrators can change the provider, models, base URL, generation parameters (within the
+  environment's ceilings) and API keys at run time in Settings; see [ADMINISTRATION.md](ADMINISTRATION.md). The
+  environment stays the default and the ceiling.
 - No streaming, tool calls or JSON mode yet. Only the first choice of a completion is used.
 - Reasoning models that return their answer outside `message.content` (with `content` null) are reported as
   malformed responses.

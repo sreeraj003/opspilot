@@ -1,4 +1,6 @@
 import {
+  Activity,
+  BarChart3,
   BookOpenText,
   BrainCircuit,
   Cable,
@@ -9,6 +11,8 @@ import {
   Home,
   KeyRound,
   MessageSquareText,
+  ScrollText,
+  Settings,
   ShieldCheck,
   Users,
   type LucideIcon,
@@ -81,6 +85,10 @@ export const navigation: NavSection[] = [
         icon: FileDown,
         anyPermission: ["ai.sql.result.export", "settings:read"],
       },
+      { id: "settings", label: "Settings", to: "/admin/settings", icon: Settings, permission: "settings:read" },
+      { id: "audit", label: "Audit log", to: "/admin/audit", icon: ScrollText, permission: "audit.read" },
+      { id: "usage", label: "Usage", to: "/admin/usage", icon: BarChart3, permission: "usage.read" },
+      { id: "health", label: "System health", to: "/admin/health", icon: Activity, permission: "usage.read" },
     ],
   },
 ];

@@ -19,6 +19,7 @@ from app.schemas.application_setting import (
     ApplicationSettingWrite,
 )
 from app.schemas.errors import ErrorResponse
+from app.services.auth_service import Principal
 
 # Installation settings are administrative: reading and writing both require a
 # permission (the installation administrator in Module 03).
@@ -71,7 +72,6 @@ async def get_setting(key: KeyPath, service: ApplicationSettingsServiceDep) -> A
     "/{key}",
     response_model=ApplicationSettingRead,
     summary="Create or replace a setting",
-    dependencies=[CanManage],
     description="Returns 201 when the setting was created and 200 when an existing one was replaced.",
     responses={
         201: {"model": ApplicationSettingRead, "description": "Created."},
@@ -80,9 +80,13 @@ async def get_setting(key: KeyPath, service: ApplicationSettingsServiceDep) -> A
     },
 )
 async def put_setting(
-    key: KeyPath, body: ApplicationSettingWrite, service: ApplicationSettingsServiceDep, response: Response
+    key: KeyPath,
+    body: ApplicationSettingWrite,
+    principal: Annotated[Principal, CanManage],
+    service: ApplicationSettingsServiceDep,
+    response: Response,
 ) -> ApplicationSettingRead:
-    setting, created = await service.put_setting(key, body)
+    setting, created = await service.put_setting(key, body, actor_id=principal.user.id)
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
     return ApplicationSettingRead.model_validate(setting)
 
@@ -91,9 +95,10 @@ async def put_setting(
     "/{key}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete a setting",
-    dependencies=[CanManage],
     responses={404: {"model": ErrorResponse, "description": "No setting with this key."}, **_ERRORS},
 )
-async def delete_setting(key: KeyPath, service: ApplicationSettingsServiceDep) -> Response:
-    await service.delete_setting(key)
+async def delete_setting(
+    key: KeyPath, principal: Annotated[Principal, CanManage], service: ApplicationSettingsServiceDep
+) -> Response:
+    await service.delete_setting(key, actor_id=principal.user.id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

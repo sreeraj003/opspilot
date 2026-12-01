@@ -68,6 +68,8 @@ class ExportJob(UUIDPrimaryKeyMixin, Base):
         CheckConstraint("column_count IS NULL OR column_count >= 0", name="column_count_non_negative"),
         CheckConstraint("download_count >= 0", name="download_count_non_negative"),
         Index("ix_export_jobs_user_created", "user_id", "created_at"),
+        # Module 17: usage monitoring reads exports by time range.
+        Index("ix_export_jobs_created_at", "created_at"),
         Index("ix_export_jobs_status_expires", "status", "expires_at"),
         Index("ix_export_jobs_execution", "execution_id"),
         Index("ix_export_jobs_file_key", "file_key", unique=True, postgresql_where=text("file_key IS NOT NULL")),

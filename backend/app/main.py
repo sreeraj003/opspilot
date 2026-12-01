@@ -10,6 +10,8 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.admin.audit.retention import AuditRetentionRunner
+from app.admin.settings.overrides import InstallationOverrides
 from app.ai.config.provider_config import ProviderConfigService
 from app.ai.providers.http import create_ai_http_client
 from app.api.router import api_router
@@ -78,6 +80,12 @@ def _build_lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncCont
             )
             runner.start()
         app.state.export_runner = runner
+        # Module 17: periodic audit and usage retention (off unless retention periods are configured).
+        retention = None
+        if database is not None:
+            retention = AuditRetentionRunner(database, settings, interval_seconds=settings.audit_retention_interval_seconds)
+            retention.start()
+        app.state.retention_runner = retention
         logger.info(
             "Application started",
             extra={"version": settings.app_version, "environment": settings.app_env.value},
@@ -85,6 +93,8 @@ def _build_lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncCont
         try:
             yield
         finally:
+            if retention is not None:
+                await retention.stop()
             if runner is not None:
                 await runner.stop()
             app.state.export_runner = None
@@ -128,6 +138,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.execution_authority = ExecutionApprovalAuthority()
     # Module 16: the controlled export file store (server-generated names only).
     app.state.export_storage = ExportStorage(settings.export_storage_dir or None)
+    # Module 17: administrator overrides of the environment settings (cached per process).
+    app.state.installation_overrides = InstallationOverrides()
 
     # Middleware added last runs first: the request context wraps CORS so every
     # response, including preflights and errors, carries a request ID.

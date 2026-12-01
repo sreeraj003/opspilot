@@ -513,7 +513,7 @@ charts and table) as PDF. The backend loads the stored, re-authorized content it
 values exact with the company currency, locale and timezone, and checks permissions again at download. Exporting needs
 `ai.sql.result.export` and the data permission's export flag in addition to view access. Large exports run in the
 background; files are private to their owner and deleted after `EXPORT_RETENTION_HOURS`. **Export history**
-(`/admin/exports`) lists your exports; administrators adjust limits and retention there.
+(`/admin/exports`) lists your exports; administrators adjust limits and retention in **Settings → Exports**.
 
 | Endpoint (under `/api/v1`) | Permission | Purpose |
 | --- | --- | --- |
@@ -524,6 +524,32 @@ background; files are private to their owner and deleted after `EXPORT_RETENTION
 | `GET`/`PUT /exports/config`, `POST /exports/cleanup` | `settings:read` / `settings:manage` | Limits, retention, cleanup |
 
 Formats, limits, configuration and examples: [docs/EXPORTS.md](docs/EXPORTS.md).
+
+## Administration, audit and usage
+
+**Settings** (`/admin/settings`) change the installation at run time: name, timezone, locale and currency; AI provider,
+models and write-only API keys (encrypted, never returned) with a test before saving; SQL, query and execution limits;
+retention for audit records, AI usage records, query results and export files; sign-in and session security; export
+formats and limits; and a connector summary. Every value is validated by the server, and environment limits are
+ceilings: settings can tighten them, never loosen them. **Audit log** (`/admin/audit`) searches the audit records of
+every module (sign-in and users, roles and permissions, schemas, connectors, AI, SQL validation, approval and
+execution, answers, charts, exports, settings, permission denials) by date, area, action, actor and outcome, with a
+redacted detail view; records cannot be changed or deleted except by retention. **Usage** (`/admin/usage`) and
+**System health** (`/admin/health`) show AI requests and provider-reported tokens, query success and latency,
+connector health, exports, active users and recent errors, computed from recorded activity only ("not reported" is
+never shown as zero).
+
+| Endpoint (under `/api/v1`) | Permission | Purpose |
+| --- | --- | --- |
+| `GET /admin/settings`, `GET /admin/settings/{section}` | `settings:read` | Read settings (no secrets) |
+| `POST /admin/settings/{section}/validate`, `PUT /admin/settings/{section}` | `settings:manage` | Validate, save |
+| `PUT`/`DELETE /admin/settings/ai/credentials/{provider}`, `POST /admin/settings/ai/test` | `settings:manage` | API keys, AI test |
+| `GET /admin/audit/records`, `GET /admin/audit/records/{id}`, `GET /admin/audit/facets`, `GET /admin/audit/retention` | `audit.read` | Audit search and detail |
+| `POST /admin/audit/retention/apply` | `audit.manage` | Remove expired records now |
+| `GET /admin/usage/summary`, `/timeseries`, `/connectors`, `/health` | `usage.read` | Usage and health |
+| `GET /installation/profile` | authenticated | Installation name and conventions |
+
+Details, limits and examples: [docs/ADMINISTRATION.md](docs/ADMINISTRATION.md).
 
 ## Application database
 
