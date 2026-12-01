@@ -119,10 +119,17 @@ class Evaluation:
 
 
 def permission_fingerprint(user_id: uuid.UUID, decision: AuthorizationDecision, operation: str) -> str:
-    """SHA-256 over the exact permission decision the approval relies on (canonical JSON)."""
+    """SHA-256 over the exact permission decision the approval relies on (canonical JSON).
+
+    The global authorization revision is deliberately **not** part of it: the revision increases with
+    every RBAC change in the installation (another user's role, a new permission nobody holds), and
+    including it withheld every user's results, answers and exports after any unrelated change. The
+    fingerprint covers what this user's access actually is (matched permission keys, tables, columns,
+    denied columns, operations, row filters, SQL view), so any change that affects this query still
+    changes it. Decisions are always evaluated fresh at execution and delivery time.
+    """
     payload = {
         "user_id": str(user_id),
-        "revision": decision.policy_revision,
         "action": decision.action,
         "operation": operation,
         "matched": sorted(decision.matched_permissions),

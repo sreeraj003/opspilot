@@ -2,12 +2,155 @@
 
 ## Current module
 
-**Module 18: Production deployment and independent installation.** Implemented and verified on 2026-12-01. Awaiting
-the project owner's review. Module 19 has not been started.
+**Module 19: End-to-end integration, security testing and release readiness.** Completed on 2026-12-01. Awaiting the
+project owner's review. This is a stabilization module: no product features were added.
 
-Built on `main` with Modules 01 to 13 and 15 to 17 merged (**Module 14, chat, is still not on `main`**). Working
-modules were not rebuilt; changes to them are additive (production-only validation, a new CLI module, rotation of
-Module 17 secrets, a migration lock, an image entrypoint). Earlier records are kept below.
+Modules 01 to 13 and 15 to 19 are on `main` (19 after merge). **Module 14 (chat) is not built**; the owner chose to
+build it as a separate module after this release pass. Release notes: [RELEASE_NOTES.md](RELEASE_NOTES.md). Go-live
+checklist: [docs/deployment/PRODUCTION_READINESS.md](docs/deployment/PRODUCTION_READINESS.md).
+
+## Completed modules
+
+| Module | Scope | Status |
+| --- | --- | --- |
+| 01-02 | Foundation, configuration, database layer | Complete |
+| 03 | Authentication | Complete |
+| 04 | Dynamic RBAC | Complete |
+| 05 | Design system and shell | Complete |
+| 06 | Schema registry | Complete |
+| 07 | External GET SQL API connector | Complete |
+| 08 | AI provider layer | Complete |
+| 09 | Question understanding | Complete |
+| 10 | SQL generation | Complete |
+| 11 | SQL security and execution guard | Complete |
+| 12 | Query execution | Complete |
+| 13 | Answer generation and insights | Complete |
+| 14 | Chat interface | **Not built** |
+| 15 | Visualizations | Complete (in the execution result view) |
+| 16 | Exports and reports | Complete |
+| 17 | Settings, audit, usage | Complete |
+| 18 | Production deployment | Complete |
+| 19 | Integration, security, release readiness | Complete |
+
+## Module 19: what was done
+
+### End-to-end workflow (verified)
+
+`backend/tests/e2e/test_business_question_flow.py` runs the 15-step flow through the public API on PostgreSQL:
+administrator sign-in and installation settings; user, role and data permission (row filter, hidden column) created
+through the API; schema and relationships imported; connector created, tested and activated; AI key entered through
+the API (none in the environment) and tested; the user's question interpreted (unauthorized tables and columns absent
+from the prompt); SQL generated without the row filter; the guard approves it and adds the filter; one GET request
+to the company API, which **really executes** the SQL (`tests/e2e/company_api.py`, SQLite sample data via SQLGlot);
+only the user's region comes back; approval replay rejected without a second request; answer validated against the
+result; visualizations; CSV export downloaded (another user gets 404); 24 expected audit actions present with no
+secrets; usage totals match (2 executions, 1 succeeded, 1 rejected, 1 row, 1 export, 1 download); then a new
+application instance on the same database still delivers the result, answer, export, settings and stored AI key.
+
+Step 13 ("chat displays answers") is covered by the execution result view on the SQL generation page, which shows
+the answer, metrics and charts. There is no chat (Module 14).
+
+### Security testing and fixes
+
+`backend/tests/e2e/test_security_regressions.py` (67 tests) attacks the assembled workflow. All attacks below are
+blocked; two real defects were found and fixed.
+
+| Area | Tested | Result |
+| --- | --- | --- |
+| Row-level security | plain join, CTE, derived table, UNION, `OR 1=1`, self join, `IN` / `EXISTS` / scalar subqueries, outer join, all **executed** on sample data | Only permitted rows returned (or rejected) |
+| SQL | stacked statements, DML, `SELECT INTO`, `FOR UPDATE`, unauthorized table and column (also quoted and upper-case), `SELECT *`, catalogs, `pg_sleep`, `pg_read_file`, `lo_import`, `current_setting`, `dblink`, `COPY`, `EXPLAIN`, `SET`, recursive CTE, comment evasion, UNION exfiltration, 11-way cross join | Never approved, nothing sent |
+| Approvals | SQL changed after approval; approval row tampering (refused by a database trigger); replay; another user's approval | Rejected, nothing sent |
+| Permissions between approval and execution | role removed, row filter changed, assignment expired, explicit deny added, execute permission removed, user deactivated | Rejected (or 401), nothing sent, approval unusable |
+| Connector | DNS rebinding to 127.0.0.1, 10.0.0.5, 169.254.169.254, ::1, fd00::1, 0.0.0.0; redirect to metadata service; malformed JSON, HTML, wrong shapes, 4 MB response; read timeout | Refused before sending / not followed / failed safely; timeout is `outcome_unknown` and never retried |
+| Credentials and logs | connector key in responses, audit API, audit tables, logs | Never present |
+| Exports | another user's job, status, download and cancel; expired export; tampered file references (`../`, absolute, malformed) | 404 / refused by a check constraint and by the file store |
+| Authentication | expiry, refresh reuse, revocation, deactivation, lockout, rate limits | Already covered by `tests/auth` (re-run, passing) |
+
+**Fixed 1 (security): approved SQL in the logs.** HTTPX logged each request URL at `INFO`; connector URLs carry the
+approved SQL with its literals. `configure_logging` now keeps `httpx`, `httpcore` and `hpack` at `WARNING` or above
+(`app/core/logging.py`). Regression tests in `tests/test_logging.py` and the e2e suite.
+
+**Fixed 2 (integration): any RBAC change withheld every user's results, answers and exports.** The permission
+fingerprint included the global authorization revision, so creating a role for one user revoked everyone's exports,
+withheld results and invalidated approvals. The fingerprint now covers only the user's own decision
+(`permission_fingerprint` in `app/ai/sql_security/services/validation_service.py`); a change to that user's access
+still withholds them (regression test included). Docs updated (`docs/SQL_SECURITY.md`, `docs/EXPORTS.md`).
+
+### Integration review (no change needed)
+
+API contracts between the frontend and backend (every admin page and the full analyst flow exercised in a browser),
+consistent authentication (`get_current_principal` on every protected route) and authorization (system permissions
+plus fresh data decisions with no cache in AI services), request-scoped sessions with rollback and close, engine
+disposal on shutdown, a single error envelope, stale in-flight executions ended without retry, per-user concurrency
+and rate limits, conversation-free ownership checks on executions, answers, visualizations and exports, migrations
+0001 to 0014 (`alembic check` clean, covered by `tests/database/test_migrations.py`). No dead code, debug statements,
+unused dependencies or hardcoded credentials were found; production startup already refuses placeholder and weak
+secrets.
+
+### Frontend verification
+
+Headless Chromium against the real backend (`tests/e2e/demo_server.py`: simulated AI provider and company API) and
+the Vite dev server: all 17 administrator pages render at 1280 px and 390 px with no horizontal overflow and no
+error states; the analyst signs in, sees only their permitted navigation (SQL generation, Query executions, Export
+history), asks the question, sees the summary, generated SQL, security validation with the applied row restriction,
+runs it (one row, Kerala 4,800.75), gets a validated answer and a KPI card, downloads the CSV (`region,revenue` /
+`Kerala,4800.75`), is refused the Users page ("Not available"), signs out and is sent to `/login` for protected
+routes. The only console messages are the expected 401 from the silent refresh before sign-in.
+
+### Files added and changed
+
+Added: `RELEASE_NOTES.md`, `docs/deployment/PRODUCTION_READINESS.md`, `backend/tests/e2e/` (`__init__.py`,
+`company_api.py`, `test_business_question_flow.py`, `test_security_regressions.py`, `demo_server.py`,
+`sample_schema.json`).
+Changed: `backend/app/core/logging.py`, `backend/app/ai/sql_security/services/validation_service.py`,
+`backend/tests/test_logging.py`, `README.md` (e2e tests), `docs/SQL_SECURITY.md`, `docs/EXPORTS.md`, this file.
+No migrations, no new dependencies, no new endpoints.
+
+### Commands executed and results (Module 19)
+
+| Command | Result |
+| --- | --- |
+| `pytest -q` (baseline, before changes) with `TEST_DATABASE_URL` (PostgreSQL 16) | **1395 passed, 1 skipped** |
+| `pytest -q` (final) | **1466 passed, 1 skipped, 0 failed** (71 added: 1 end-to-end flow, 67 security regressions, 3 logging; the skip is the opt-in live AI test) |
+| `pytest tests/e2e` | **68 passed** |
+| `pytest tests/sql_security tests/query_execution tests/answers tests/exports tests/visualizations` after the fingerprint change | 411 passed, 4 failed in one run while other suites and a demo server shared the machine; the 4 (export and KPI timing tests) passed on two isolated re-runs (112 passed each). Final full run: 0 failures |
+| `npm run lint`, `npx tsc -b`, `npx vitest run`, `npm run build` | OK; **334 passed** in 44 files; build OK (no frontend source changes) |
+| Headless Chromium walkthrough (admin pages at 1280 and 390 px, analyst flow, CSV download, sign-out) | All passed; see "Frontend verification" |
+| `docker compose config -q` (development), `docker compose -f docker-compose.prod.yml --profile tools config -q` | OK; both refuse to start without `POSTGRES_PASSWORD` |
+| `docker compose -f docker-compose.prod.yml build` (sandbox CA via `BUILD_CA_FILE`) | Backend and frontend images built |
+| `./deploy/opspilot init-env` + `install --domain opspilot.localtest --tls internal` on an empty Docker host | Migrations applied, db / backend / frontend / proxy healthy |
+| `python -m app.cli create-admin --no-input` in the backend container | Administrator created |
+| `./deploy/opspilot verify --login owner@example.com` | **Deployment verified**: schema current, administrator present, database and backend unpublished, non-root uids, export storage writable, HTTPS with verified certificate, security headers, anonymous 401, API schema hidden, HTTP→HTTPS 308, sign-in OK |
+
+### Known limitations and risks
+
+- **No chat interface (Module 14)**: no conversations, follow-ups with context or persisted messages; the Module 17
+  chat retention setting has nothing to act on. Business users ask questions on Administration › SQL generation.
+- After upgrading to this release, results, answers and exports created earlier are withheld once (fingerprints
+  were computed with the old formula). Pending approvals expire within minutes.
+- One backend process (in-memory rate limits, approval seals and export runners); large exports run in the API
+  process.
+- Not verified here: a live AI provider, a live company API, Let's Encrypt and custom-certificate TLS (no outbound
+  access in the test environment).
+- The SQL guard is a second line of defense: the company API must use a read-only database account with its own
+  timeouts (see the readiness checklist).
+
+### Starting a fresh installation
+
+```bash
+git clone https://github.com/sreeraj003/opspilot.git && cd opspilot
+./deploy/opspilot install --domain opspilot.company.com --tls admin@company.com   # or --tls internal
+./deploy/opspilot create-admin
+./deploy/opspilot verify --login admin@company.com
+```
+
+Then follow [docs/deployment/PRODUCTION_READINESS.md](docs/deployment/PRODUCTION_READINESS.md) sections 2 to 6.
+
+### Next steps
+
+1. Module 14: chat interface (conversations, follow-ups, persisted messages, retention), on the owner's approval.
+2. An acceptance test against the real company API and AI provider (readiness checklist section 6).
+3. Before horizontal scaling: shared rate limits and an external export worker.
 
 ## Module 18: what was implemented
 

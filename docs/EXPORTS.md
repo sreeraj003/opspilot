@@ -146,8 +146,9 @@ environment-only.
 
 - Background exports run as tasks inside the API process. A restart ends running jobs (they are marked
   `EXPORT_INTERRUPTED` by cleanup). Several backend processes must share `EXPORT_STORAGE_DIR`.
-- Revocation follows Module 12: any change to the authorization revision (even an unrelated role change) withholds
-  earlier results, so exports generated before it are revoked at download.
+- Revocation follows Module 12: a change to the downloading user's own data permissions for the exported query
+  (columns, row filters, deny rules, expiry) withholds the result, so exports generated before it are revoked at
+  download. Unrelated permission changes elsewhere in the installation do not (fixed in Module 19).
 - The embedded DejaVu fonts cover Latin, Greek and Cyrillic; other scripts (for example CJK or Devanagari) may not
   render in PDFs or PNGs.
 - PDF tables are capped at `EXPORT_PDF_MAX_TABLE_ROWS` rows; use CSV or Excel for full data.

@@ -1,0 +1,124 @@
+{
+  "tables": [
+    {
+      "schema_name": "sales",
+      "table_name": "customers",
+      "description": "People and companies that buy from us",
+      "columns": [
+        {
+          "column_name": "id",
+          "data_type": "integer",
+          "is_primary_key": true,
+          "is_nullable": false
+        },
+        {
+          "column_name": "name",
+          "data_type": "varchar(200)"
+        },
+        {
+          "column_name": "region",
+          "data_type": "varchar(50)",
+          "description": "Sales region"
+        },
+        {
+          "column_name": "email",
+          "data_type": "varchar(320)"
+        }
+      ]
+    },
+    {
+      "schema_name": "sales",
+      "table_name": "products",
+      "description": "Products we sell",
+      "columns": [
+        {
+          "column_name": "id",
+          "data_type": "integer",
+          "is_primary_key": true,
+          "is_nullable": false
+        },
+        {
+          "column_name": "name",
+          "data_type": "varchar(200)"
+        },
+        {
+          "column_name": "category",
+          "data_type": "varchar(50)"
+        }
+      ]
+    },
+    {
+      "schema_name": "sales",
+      "table_name": "orders",
+      "description": "Customer orders",
+      "columns": [
+        {
+          "column_name": "id",
+          "data_type": "integer",
+          "is_primary_key": true,
+          "is_nullable": false
+        },
+        {
+          "column_name": "customer_id",
+          "data_type": "integer",
+          "is_foreign_key": true
+        },
+        {
+          "column_name": "product_id",
+          "data_type": "integer",
+          "is_foreign_key": true
+        },
+        {
+          "column_name": "total_amount",
+          "data_type": "decimal(12,2)",
+          "business_meaning": "Order value incl. tax"
+        },
+        {
+          "column_name": "status",
+          "data_type": "varchar(20)"
+        },
+        {
+          "column_name": "placed_at",
+          "data_type": "timestamp with time zone"
+        }
+      ]
+    },
+    {
+      "schema_name": "hr",
+      "table_name": "payroll",
+      "description": "Employee salaries",
+      "columns": [
+        {
+          "column_name": "id",
+          "data_type": "integer",
+          "is_primary_key": true,
+          "is_nullable": false
+        },
+        {
+          "column_name": "salary",
+          "data_type": "decimal(12,2)"
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "source_schema": "sales",
+      "source_table": "orders",
+      "source_column": "customer_id",
+      "target_schema": "sales",
+      "target_table": "customers",
+      "target_column": "id",
+      "relationship_type": "many_to_one"
+    },
+    {
+      "source_schema": "sales",
+      "source_table": "orders",
+      "source_column": "product_id",
+      "target_schema": "sales",
+      "target_table": "products",
+      "target_column": "id",
+      "relationship_type": "many_to_one"
+    }
+  ]
+}
