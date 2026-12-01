@@ -53,6 +53,11 @@ def test_all_application_models_share_one_metadata() -> None:
         "export_events",
         "admin_audit_events",
         "installation_secrets",
+        "chat_sessions",
+        "chat_messages",
+        "chat_message_artifacts",
+        "chat_message_events",
+        "chat_events",
     }
 
 

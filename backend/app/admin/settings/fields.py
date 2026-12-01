@@ -282,6 +282,10 @@ RETENTION = SectionSpec(
                   "How long delivered query results stay available for viewing, answers, charts and exports.",
                   "integer", settings_attr="ai_sql_exec_result_retention_minutes", minimum=1, env_ceiling=True,
                   unit="minutes"),
+        FieldSpec("conversation_retention_days", "Conversation retention",
+                  "Conversations with no activity for this long are removed with their messages. Empty keeps them "
+                  "until their owner deletes them (deleted conversations are always removed at the next sweep).",
+                  "integer", minimum=1, maximum=3650, nullable=True, unit="days"),
         FieldSpec("export_retention_hours", "Export file retention",
                   "Export files are deleted after this. Shared with the export settings.", "integer",
                   settings_attr="export_retention_hours", minimum=1, maximum=720, unit="hours", storage="exports"),

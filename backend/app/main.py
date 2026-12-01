@@ -21,6 +21,8 @@ from app.connectors.security.credentials import CredentialCipher
 from app.connectors.security.destinations import DestinationPolicy
 from app.connectors.trusted import ExecutionApprovalAuthority
 from app.api.routes.auth import CSRF_HEADER
+from app.conversations.runner import ConversationRunner
+from app.conversations.services.events import ChatNotifier
 from app.core.config import APP_DESCRIPTION, Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
@@ -86,6 +88,14 @@ def _build_lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncCont
             retention = AuditRetentionRunner(database, settings, interval_seconds=settings.audit_retention_interval_seconds)
             retention.start()
         app.state.retention_runner = retention
+        # Module 14: conversation turns run in the background; the sweep ends stuck turns, expires
+        # clarifications and applies conversation retention.
+        chat_runner = None
+        if database is not None:
+            chat_runner = ConversationRunner(database, app.state, settings, app.state.chat_notifier,
+                                             sweep_interval_seconds=settings.chat_sweep_interval_seconds)
+            chat_runner.start()
+        app.state.chat_runner = chat_runner
         logger.info(
             "Application started",
             extra={"version": settings.app_version, "environment": settings.app_env.value},
@@ -93,6 +103,9 @@ def _build_lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncCont
         try:
             yield
         finally:
+            if chat_runner is not None:
+                await chat_runner.stop()
+            app.state.chat_runner = None
             if retention is not None:
                 await retention.stop()
             if runner is not None:
@@ -140,6 +153,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.export_storage = ExportStorage(settings.export_storage_dir or None)
     # Module 17: administrator overrides of the environment settings (cached per process).
     app.state.installation_overrides = InstallationOverrides()
+    # Module 14: wakes open conversation status streams when a turn moves to its next stage.
+    app.state.chat_notifier = ChatNotifier()
 
     # Middleware added last runs first: the request context wraps CORS so every
     # response, including preflights and errors, carries a request ID.

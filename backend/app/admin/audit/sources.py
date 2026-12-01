@@ -1,4 +1,4 @@
-"""The audit trail's sources: one per append-only event table of Modules 03 to 17.
+"""The audit trail's sources: one per append-only event table of Modules 03 to 17 (and 14).
 
 Each area keeps writing its own event table (nothing is copied or duplicated).
 An ``AuditSource`` maps one table onto the common audit record shape (actor,
@@ -20,6 +20,7 @@ from app.models.ai_answer import ANSWER_EVENT_TYPES, AIAnswerEvent
 from app.models.ai_visualization import VISUALIZATION_EVENT_TYPES, AIVisualizationEvent
 from app.models.auth_event import AuthEvent, AuthEventType
 from app.models.business_term import UNDERSTANDING_STATUSES, QuestionUnderstandingEvent
+from app.models.chat import CHAT_EVENT_TYPES, ChatEvent
 from app.models.connector import ConnectorAuditEvent, ConnectorOperation
 from app.models.export_job import EXPORT_EVENT_TYPES, ExportEvent
 from app.models.rbac import RbacAuditEvent, RbacEventType
@@ -203,6 +204,22 @@ def _export() -> Projection:
     )
 
 
+def _chat() -> Projection:
+    m = ChatEvent
+    return Projection(
+        action=m.event_type, actor=m.user_id, subject=_uuid_null(),
+        resource_type=case((m.message_id.is_not(None), "chat_message"), else_="chat_session"),
+        resource_id=_id_text(func.coalesce(m.message_id, m.session_id)),
+        outcome=case(
+            ((m.event_type == "access_denied") | m.failure_category.in_(("permission_denied", "access_denied")),
+             "denied"),
+            ((m.event_type == "message_failed") | m.failure_category.is_not(None), "failure"),
+            else_="success",
+        ),
+        request_id=cast(m.correlation_id, Text),
+    )
+
+
 def _admin() -> Projection:
     m = AdminAuditEvent
     return Projection(
@@ -233,6 +250,7 @@ SOURCES: tuple[AuditSource, ...] = (
     AuditSource("answers", "Business answers", "ai", AIAnswerEvent, ANSWER_EVENT_TYPES, _answer),
     AuditSource("visualizations", "Charts", "ai", AIVisualizationEvent, VISUALIZATION_EVENT_TYPES, _visualization),
     AuditSource("exports", "Exports and downloads", "export", ExportEvent, EXPORT_EVENT_TYPES, _export),
+    AuditSource("conversations", "Conversations", "ai", ChatEvent, CHAT_EVENT_TYPES, _chat),
     AuditSource("administration", "Administration and security", "administration", AdminAuditEvent,
                 _constants(AdminAuditEventType), _admin),
 )

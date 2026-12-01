@@ -24,7 +24,7 @@ result is normalized, explained by the AI (every number checked against the data
 | SQL security and execution guard (single-use approvals, row-level rewriting) | 11 | Complete |
 | Query execution, result normalization, history | 12 | Complete |
 | Answer generation and insights (validated against the result) | 13 | Complete |
-| **Chat interface (conversations, follow-ups, persisted messages)** | **14** | **Not built** (see below) |
+| Conversations: chat with follow-ups, clarifications, live progress, history search, retention | 14 | Complete (added after the 1.0.0 release candidate) |
 | Visualizations, KPI cards and drill-down | 15 | Complete (shown with the execution result) |
 | Exports and reports (CSV, Excel, PDF, PNG) | 16 | Complete |
 | Settings, audit log, retention and usage monitoring | 17 | Complete |
@@ -71,12 +71,8 @@ result is normalized, explained by the AI (every number checked against the data
 
 ## Known limitations
 
-- **No chat interface (Module 14).** Questions are asked one at a time on **Administration › SQL generation**
-  (visible to users holding `ai.sql.generate`); the answer, charts and exports appear under the execution result.
-  There are no conversations, follow-up questions with context, or persisted chat messages, so the chat retention
-  setting from Module 17 has nothing to act on yet. Module 14 is planned as the next module.
-- Business users reach the question page through the "Administration" section of the navigation (a consequence of
-  the missing chat page).
+- Conversation replies run as background tasks in the API process (like exports): a restart marks unfinished
+  replies as interrupted or, if they were executing, as outcome unknown; nothing is re-run.
 - One backend process: rate limits, approval seals and background export tasks are in memory. Do not scale the
   backend horizontally.
 - Large exports run inside the API process; a restart marks running exports as interrupted.

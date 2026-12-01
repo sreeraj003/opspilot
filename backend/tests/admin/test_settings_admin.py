@@ -32,8 +32,10 @@ def test_admin_reads_every_section_without_secrets(admin: Admin) -> None:
     assert nvidia == {**nvidia, "source": "environment", "database_key_configured": False,
                       "environment_key_configured": True}
     assert response.headers["cache-control"] == "no-store"
-    conversation = body["unavailable"][0]
-    assert conversation["key"] == "conversation_retention_days" and "Module 14" in conversation["reason"]
+    # Module 14: conversation retention is now a real setting (nothing is reported as unavailable).
+    assert body["unavailable"] == []
+    retention = _values(next(s for s in body["sections"] if s["name"] == "retention"))
+    assert "conversation_retention_days" in retention and retention["conversation_retention_days"] is None
     limits = _values(next(s for s in body["sections"] if s["name"] == "query_limits"))
     assert limits["exec_max_rows"] == 1000  # the environment default
 

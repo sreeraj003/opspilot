@@ -145,9 +145,10 @@ describe("installation settings", () => {
     expect(body(fetchImpl, "POST", "/ai/test")).toEqual({ values: { nvidia_model: "meta/llama-next" } });
   });
 
-  it("explains settings that do not apply and summarizes connectors", async () => {
+  it("offers conversation retention and summarizes connectors", async () => {
     renderRoute("/admin/settings?tab=retention", api(), makeAdmin());
-    expect(await screen.findByText("Conversation retention: not applicable")).toBeInTheDocument();
+    expect(await screen.findByLabelText(/Conversation retention/)).toBeInTheDocument();
+    expect(screen.queryByText(/not applicable/)).not.toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("tab", { name: "Connectors" }));
     expect(await screen.findByText("2 (1 active, 1 inactive)")).toBeInTheDocument();
   });

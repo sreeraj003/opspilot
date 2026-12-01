@@ -1156,6 +1156,66 @@ direct answer, summary, findings, metrics, comparisons, trends, rankings, distri
 confidence and validation badges, a Recharts chart of the delivered rows (loaded on demand), Copy answer, Regenerate,
 View source query (only with SQL visibility) and View results. Charts of the result are drawn by Module 15 (section 15).
 
+## 14a. Conversations (Module 14)
+
+Full reference: [docs/CONVERSATIONS.md](docs/CONVERSATIONS.md).
+
+### 14a.1 Boundary
+
+Conversations add sessions, ordered messages, follow-up context and clarification management on top of Modules 09 to
+13 and 15. They own no SQL, no results and no answers: a reply references the module records it produced
+(`chat_message_artifacts`), and every read resolves them again through the owning module with the viewer's current
+permissions. No retrieval, embeddings or vector store; no new service or agent.
+
+### 14a.2 Layers
+
+```
+app/models/chat.py                                  ChatSession, ChatMessage, ChatMessageArtifact, ChatMessageEvent, ChatEvent
+app/conversations/policies/limits.py                ChatLimits (effective settings)
+app/conversations/policies/pipeline.py              stages, failure categories, safe user messages, per-stage permissions
+app/conversations/context/follow_up.py              rule-based follow-up detection
+app/conversations/context/context_builder.py        pending clarification; earlier completed turns (intents only)
+app/conversations/repositories/chat_repository.py   queries (ownership, paging, FTS search, sweeps); flush only
+app/conversations/services/session_service.py       create / list / rename / archive / restore / delete
+app/conversations/services/message_service.py       submit (locked, idempotent, one reply at a time), read, cancel, regenerate
+app/conversations/services/artifact_service.py      permission-checked artifact views
+app/conversations/services/events.py                status events + in-process notifier for the SSE stream
+app/conversations/services/retention.py             stale replies, expired clarifications, retention purge
+app/conversations/orchestrators/conversation_orchestrator.py  ConversationOrchestrator: one turn through 09 -> 10 -> 11 -> 12 -> 13 -> 15
+app/conversations/runner.py                         ConversationRunner: background turns and the housekeeping loop
+app/api/routes/chat.py                              /api/v1/chat (thin: persist, schedule, read)
+app/ai/understanding/schemas/conversation.py        Module 09's conversation context, filtered by current permissions
+```
+
+### 14a.3 Turn lifecycle
+
+`POST .../messages` stores the user message and a pending assistant message in one transaction (conversation row
+locked; partial unique indexes give gap-free ordering, idempotent `client_message_id` and one unfinished reply per
+conversation), then schedules `ConversationRunner.submit_turn` and returns `202`. The runner opens its own session,
+builds the module services with the effective (Module 17) settings and runs `ConversationOrchestrator.run_turn`.
+Each module commits its own records; the orchestrator commits the message's stage and an event as each step starts,
+so the stream and polling always see the current stage and a crash leaves an accurate record. After a module rolled
+the shared session back, the orchestrator reloads its rows by id before continuing.
+
+The correlation id of the message is set as the request id for the whole turn, so the audit rows of Modules 09 to 13
+carry it.
+
+### 14a.4 Guarantees
+
+- Permissions are re-read before every step (`ai.chat.use` plus the step's own permission).
+- Every turn creates a new intent, generation, validation, approval and execution; nothing is taken from earlier turns.
+- Cancellation is honoured only before execution, under a row lock shared with the cancel endpoint.
+- An unknown execution outcome is reported, never retried; the sweep never re-runs anything.
+- Answer regeneration goes through Module 13 and never executes the query again.
+- Disconnecting from the stream changes nothing; the outcome is stored either way.
+
+### 14a.5 Frontend
+
+`/chat` and `/chat/:sessionId` (`pages/ChatPage.tsx`, `features/chat/*`): conversation list, composer, live progress
+over SSE (`ApiClient.openStream` + `chatService.followEvents`, reconnect with the last sequence, polling fallback),
+clarification UI, and per reply the Module 12 `ExecutionResultView` (with the Module 13 answer, Module 15 charts and
+Module 16 export) and the artifact transparency view.
+
 ## 15. Analytics visualization and interactive charts (Module 15)
 
 The full guide (rules, configuration, limits, drill-down, API, examples) is [docs/VISUALIZATION.md](docs/VISUALIZATION.md).
@@ -1200,7 +1260,7 @@ only. Opening a saved visualization re-checks execution access and withholds it 
 `features/visualizations/` renders Recharts components (bar, line, area, composed, pie, donut, scatter), KPI cards and
 a paged table from the delivered rows, with an 8-slot categorical palette in fixed order. `VisualizationPanel` sits in
 the execution result view (own delivered results, `ai.visualization.use` and `ai.sql.execute`) and takes only a
-delivered result, which is the hook for Module 14's chat. `DrillDownDialog` creates the follow-up intent and opens SQL
+delivered result (Module 14 shows the same view in each conversation reply). `DrillDownDialog` creates the follow-up intent and opens SQL
 generation with it. Recharts loads in its own chunk only when a result is charted.
 
 ## 16. Data export and report generation (Module 16)
@@ -1384,7 +1444,7 @@ Planned modules (subject to the project owner's sequencing):
 | Answer generation and insights | **Implemented (Module 13, section 14)** |
 | Analytics visualization | **Implemented (Module 15, section 15)** |
 | Data export and reports | **Implemented (Module 16, section 16)** |
-| Conversations | Chat history |
+| Conversations | **Implemented (Module 14, section 14a)** |
 
 Rules for every module: route handlers stay thin, logic lives in services, persistence lives in repositories,
 dependencies are injected through `app/api/deps.py`, and no module imports another module's routes.

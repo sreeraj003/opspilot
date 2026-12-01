@@ -1,0 +1,177 @@
+"""Builds the limited conversation context for one new message.
+
+What is used, and only when still valid:
+
+* the most recent turns of **this** conversation that interpreted a question
+  (at most ``context_max_turns``, younger than ``context_max_age_minutes``);
+* for each, the user's question and the validated Module 09 intent it produced,
+  loaded from ``business_intents`` only if it belongs to the same user, the
+  same schema source and the **current** schema version;
+* a pending clarification (the question being clarified, what was asked, and
+  the earlier rounds' answers).
+
+What is never used: other users' conversations, earlier answers' numbers or
+rows (a previous answer is referenced by id for the interface only), SQL,
+approvals, executions, system messages, credentials or prompts. Module 09
+further reduces the earlier interpretations to the fields the user may query
+now (``conversation_payload``), and every new question then goes through the
+complete pipeline: nothing authorized earlier is reused.
+"""
+
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any
+
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.understanding.schemas.conversation import ClarificationExchange, ConversationContext, PriorTurn
+from app.ai.understanding.schemas.intent import BusinessIntent
+from app.conversations.context.follow_up import FollowUpDecision, classify_follow_up
+from app.conversations.policies.limits import ChatLimits
+from app.conversations.repositories.chat_repository import ChatRepository
+from app.models.chat import ChatMessage, ChatMessageArtifact
+from app.models.sql_generation import BusinessIntentRecord
+
+
+@dataclass(slots=True)
+class PendingClarification:
+    """The open clarification a new user message answers."""
+
+    message: ChatMessage
+    original_question: str
+    question: str
+    round: int
+    answered_keys: list[str]
+    exchanges: list[ClarificationExchange]
+    root_user_message_id: uuid.UUID | None
+
+
+@dataclass(slots=True)
+class BuiltContext:
+    follow_up: FollowUpDecision
+    context: ConversationContext | None
+    previous_answer_ids: list[uuid.UUID] = field(default_factory=list)
+    previous_intent_ids: list[uuid.UUID] = field(default_factory=list)
+    dropped: list[str] = field(default_factory=list)
+
+    def describe(self) -> dict[str, Any]:
+        """Safe metadata for the message details and the audit row (ids and reasons only)."""
+        return {
+            "is_follow_up": self.follow_up.is_follow_up,
+            "reasons": list(self.follow_up.reasons),
+            "turns_used": len(self.context.turns) if self.context else 0,
+            "previous_intent_ids": [str(i) for i in self.previous_intent_ids],
+            "previous_answer_ids": [str(i) for i in self.previous_answer_ids],
+            "dropped": self.dropped,
+        }
+
+
+class ConversationContextBuilder:
+    def __init__(self, session: AsyncSession, limits: ChatLimits) -> None:
+        self._session = session
+        self._limits = limits
+        self._repo = ChatRepository(session)
+
+    async def pending_clarification(self, session_id: uuid.UUID, now: datetime) -> PendingClarification | None:
+        """The open clarification, unless it expired (an expired one is closed by the caller)."""
+        message = await self._repo.pending_clarification(session_id)
+        if message is None:
+            return None
+        state = (message.details or {}).get("clarification") or {}
+        expires_at = state.get("expires_at")
+        if expires_at and datetime.fromisoformat(expires_at) <= now:
+            return PendingClarification(message, "", "", 0, [], [], None)  # signals "expired" (empty question)
+        exchanges = [ClarificationExchange(e["original_question"], e["assistant_question"], e["user_answer"])
+                     for e in state.get("exchanges", []) if isinstance(e, dict)]
+        root = state.get("root_user_message_id")
+        return PendingClarification(
+            message=message, original_question=str(state.get("original_question", "")),
+            question=str(state.get("question", message.content)), round=int(state.get("round", 1)),
+            answered_keys=[str(k) for k in state.get("answered_keys", [])], exchanges=exchanges,
+            root_user_message_id=uuid.UUID(root) if root else None,
+        )
+
+    async def build(
+        self, *, session_id: uuid.UUID, user_id: uuid.UUID, schema_source_id: uuid.UUID, schema_version: int,
+        message: str, before_sequence: int, now: datetime,
+        clarification: PendingClarification | None = None, user_answer: str | None = None,
+    ) -> BuiltContext:
+        dropped: list[str] = []
+        turns, intent_ids, answer_ids = await self._prior_turns(
+            session_id, user_id, schema_source_id, schema_version, before_sequence, now, dropped)
+        exchanges: tuple[ClarificationExchange, ...] = ()
+        answered: tuple[str, ...] = ()
+        if clarification is not None and user_answer is not None:
+            exchanges = (*clarification.exchanges, ClarificationExchange(
+                clarification.original_question, clarification.question, user_answer))
+            answered = tuple(clarification.answered_keys)
+        follow_up = classify_follow_up(message, has_previous_turn=bool(turns))
+        if clarification is not None:
+            # A clarification answer always continues the clarified question; earlier turns are used only when the
+            # clarified question itself was a follow-up.
+            use_turns = tuple(turns) if (clarification.message.details or {}).get("follow_up", {}).get(
+                "is_follow_up") else ()
+            context = ConversationContext(turns=use_turns, clarifications=exchanges,
+                                          max_chars=self._limits.context_max_chars, answered_keys=answered)
+            return BuiltContext(follow_up, context, answer_ids if use_turns else [], intent_ids if use_turns else [],
+                                dropped)
+        if not follow_up.is_follow_up:
+            return BuiltContext(follow_up, None, [], [], dropped)
+        context = ConversationContext(turns=tuple(turns), max_chars=self._limits.context_max_chars)
+        return BuiltContext(follow_up, context, answer_ids, intent_ids, dropped)
+
+    async def _prior_turns(
+        self, session_id: uuid.UUID, user_id: uuid.UUID, schema_source_id: uuid.UUID, schema_version: int,
+        before_sequence: int, now: datetime, dropped: list[str],
+    ) -> tuple[list[PriorTurn], list[uuid.UUID], list[uuid.UUID]]:
+        if self._limits.context_max_turns <= 0:
+            return [], [], []
+        since = now - timedelta(minutes=self._limits.context_max_age_minutes)
+        replies = await self._repo.recent_turns(session_id, before_sequence=before_sequence, since=since,
+                                                limit=self._limits.context_max_turns)
+        if not replies:
+            return [], [], []
+        artifacts = await self._repo.artifacts([r.id for r in replies])
+        by_message: dict[uuid.UUID, dict[str, uuid.UUID]] = {}
+        for artifact in artifacts:
+            by_message.setdefault(artifact.message_id, {})[artifact.artifact_type] = artifact.artifact_reference_id
+        intent_ids = [refs["business_intent"] for refs in by_message.values() if "business_intent" in refs]
+        records = {
+            r.id: r for r in (await self._session.execute(
+                select(BusinessIntentRecord).where(BusinessIntentRecord.id.in_(intent_ids),
+                                                   BusinessIntentRecord.user_id == user_id)
+            )).scalars().all()
+        } if intent_ids else {}
+        turns: list[PriorTurn] = []
+        used_intents: list[uuid.UUID] = []
+        answers: list[uuid.UUID] = []
+        for reply in reversed(replies):  # oldest first
+            refs = by_message.get(reply.id, {})
+            record = records.get(refs.get("business_intent")) if refs.get("business_intent") else None
+            if record is None:
+                dropped.append("intent_unavailable")
+                continue
+            if record.schema_source_id != schema_source_id or record.schema_version != schema_version:
+                dropped.append("schema_changed")  # the schema changed since: the old interpretation is not reused
+                continue
+            try:
+                intent = BusinessIntent.model_validate(record.intent)
+            except ValidationError:
+                dropped.append("intent_invalid")
+                continue
+            question = str((reply.details or {}).get("question_text") or intent.original_question)
+            turns.append(PriorTurn(question=question, intent=intent))
+            used_intents.append(record.id)
+            if "business_answer" in refs:
+                answers.append(refs["business_answer"])
+        return turns, used_intents, answers
+
+
+async def artifact_refs(session: AsyncSession, message_id: uuid.UUID) -> dict[str, uuid.UUID]:
+    rows = (await session.execute(
+        select(ChatMessageArtifact).where(ChatMessageArtifact.message_id == message_id)
+    )).scalars().all()
+    return {r.artifact_type: r.artifact_reference_id for r in rows}

@@ -13,6 +13,7 @@ from app.api.routes import (
     answers,
     auth,
     business_terms,
+    chat,
     connectors,
     exports,
     health,
@@ -53,6 +54,7 @@ api_v1_router.include_router(query_execution.router)
 api_v1_router.include_router(answers.router)
 api_v1_router.include_router(visualizations.router)
 api_v1_router.include_router(exports.router)
+api_v1_router.include_router(chat.router)
 api_v1_router.include_router(admin.router)
 api_v1_router.include_router(admin.installation_router)
 

@@ -82,6 +82,7 @@ export function makeInstallationSettings(overrides: Partial<InstallationSettings
         title: "Retention",
         fields: [
           makeField({ key: "audit_retention_days", label: "Keep audit records", value: null, environment_value: null, source: "default", nullable: true, minimum: 90, maximum: 3650, unit: "days" }),
+          makeField({ key: "conversation_retention_days", label: "Conversation retention", value: null, environment_value: null, source: "default", nullable: true, minimum: 1, maximum: 3650, unit: "days" }),
         ],
       }),
       makeSection({
@@ -113,7 +114,7 @@ export function makeInstallationSettings(overrides: Partial<InstallationSettings
       max_timeout_seconds: 30,
       max_response_bytes: 5_242_880,
     },
-    unavailable: [{ key: "conversation_retention_days", label: "Conversation retention", reason: "Conversations are not stored yet." }],
+    unavailable: [],
     can_manage: true,
     ...overrides,
   };

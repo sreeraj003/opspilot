@@ -4,6 +4,7 @@ import {
   AIProviderPage,
   AuditLogPage,
   BusinessTermsPage,
+  ChatPage,
   ConnectorDetailPage,
   ConnectorsPage,
   ExportsPage,
@@ -78,6 +79,15 @@ export const routes: RouteObject[] = [
             children: [
               { index: true, element: <HomePage />, handle: crumb("Home") },
               { path: "account", element: <AccountPage />, handle: crumb("Your account") },
+              {
+                path: "chat",
+                element: <RequirePermission permission="ai.chat.use" />,
+                handle: crumb("Conversations"),
+                children: [
+                  { index: true, element: <ChatPage /> },
+                  { path: ":sessionId", element: <ChatPage />, handle: crumb("Conversation") },
+                ],
+              },
               {
                 path: "admin",
                 element: <AdminLayout />,

@@ -36,11 +36,13 @@ as a warning and flagged in the API as `ignored_override`; the environment value
 | `general` | installation name (shown in the application footer and `/health`), timezone, locale, currency (the Module 09/13 `business.*` settings) |
 | `ai` | active provider, NVIDIA model, OpenAI-compatible model and base URL, temperature, most output tokens, request timeout (ceiling), retries (ceiling) |
 | `query_limits` | 16 ceilings: generated SQL row limit; guard row, time, SQL length, join and table limits; approval lifetime; execution row, time, response size, stored result size and concurrency limits; per-person rate limits for executions, SQL generation, questions and answers |
-| `retention` | audit retention (90 to 3650 days, empty keeps forever), AI usage record retention (30 to 3650 days, empty keeps forever), query result retention (ceiling), export file retention (shared with the Module 16 export settings) |
+| `retention` | audit retention (90 to 3650 days, empty keeps forever), AI usage record retention (30 to 3650 days, empty keeps forever), query result retention (ceiling), conversation retention (1 to 3650 days, empty keeps conversations until their owner deletes them), export file retention (shared with the Module 16 export settings) |
 | `security` | failed sign-ins before lockout, idle session lifetime, longest session, reset link lifetime (all ceilings), administrator reset links (disable only), record permission denials |
 
-Not applicable: **conversation retention**. Conversations (Module 14) are not stored by this installation, so the API
-lists it under `unavailable` with that reason instead of offering a setting that would do nothing.
+**Conversation retention** (Module 14): the conversation sweep removes conversations whose last activity is older
+than the period, and conversations their owner deleted at its next run. Messages go with their conversation; the
+query results, answers and charts they point to follow their own retention. See
+[CONVERSATIONS.md](CONVERSATIONS.md#retention-module-17). The API's `unavailable` list is now empty.
 
 **Export settings** (formats, row, size and time limits, PDF rows, background threshold, retention, cleanup) are the
 Module 16 `exports.config` setting. They now live on the **Exports** tab of Installation settings; the Export history
@@ -213,4 +215,5 @@ The retention periods themselves are settings (section 2), empty by default.
   is idempotent).
 - Usage and audit ranges are bounded (366 days; hourly series 14 days); there is no export of audit records.
 - Cost cannot be reported: no provider in use reports prices.
-- Conversation retention does not apply until conversations are stored (Module 14).
+- The conversation sweep runs in the API process (`CHAT_SWEEP_INTERVAL_SECONDS`); with several processes each runs it
+  (removal is idempotent).

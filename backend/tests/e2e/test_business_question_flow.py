@@ -219,7 +219,7 @@ def test_complete_business_question_workflow(installation: Installation) -> None
     assert answer["answer"]["validation"], answer
     assert "4,800.75" in answer["answer"]["direct_answer"], answer
 
-    # 13. Visualizations for the result (the chat view is not built yet: see PROJECT_STATUS.md).
+    # 13. Visualizations for the result (the same chart recommendation a conversation reply references).
     visuals = inst.ok(inst.post("/ai/visualizations/generate", {"execution_id": execution_id}, analyst))
     assert visuals["execution_id"] == execution_id
 
