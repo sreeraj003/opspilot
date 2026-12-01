@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { ExecutionResultView } from "@/features/queryExecution/ExecutionResultView";
+import { makeExportJob, makeExportOptions } from "@/test/exportFixtures";
 import { EXECUTION_ID } from "@/test/queryExecutionFixtures";
 import { makeGeneration } from "@/test/sqlGenerationFixtures";
 import { makeOptions } from "@/test/understandingFixtures";
@@ -225,5 +226,27 @@ describe("VisualizationPanel", () => {
     expect(within(card).getByText("Show revenue by category for region Kerala")).toBeInTheDocument();
     await user.click(within(card).getByRole("button", { name: "Generate SQL" }));
     await waitFor(() => expect(body(fetchImpl, "POST", "/ai/sql/generate")).toMatchObject({ intent_id: DRILL_INTENT_ID }));
+  });
+
+  it("exports the recommended chart by execution id and chart type, never rows", async () => {
+    const exporter = makeCurrentUser({ permissions: ["ai.sql.execute", "ai.visualization.use", "ai.sql.result.export"] });
+    const { fetchImpl, user } = setup(
+      {
+        "GET /api/v1/exports/options": () => jsonResponse(makeExportOptions()),
+        "POST /api/v1/exports": () => jsonResponse(makeExportJob({ status: "failed", downloadable: false, error: { code: "X", message: "Generation failed." } }), 201),
+      },
+      { ...makeRegionResult(), can_export: true },
+      exporter,
+    );
+    const figure = await within(await panel()).findByRole("figure", { name: "Revenue by region" });
+    await user.click(within(figure).getByRole("button", { name: /^Export/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Chart as PNG image" }));
+    await waitFor(() => expect(body(fetchImpl, "POST", "/api/v1/exports")).toEqual({
+      source_type: "visualization",
+      format: "png",
+      execution_id: EXECUTION_ID,
+      chart_type: "bar",
+    }));
+    expect(await within(figure).findByText("Generation failed.")).toBeInTheDocument();
   });
 });

@@ -24,8 +24,3 @@ export function listExecutions(client: ApiClient, query: ExecutionQuery, signal?
   if (query.scope) params.set("scope", query.scope);
   return client.get(`/api/v1/ai/sql/executions?${params.toString()}`, { signal });
 }
-
-/** The result as CSV (needs the export permission on the server; the browser only saves the file). */
-export function exportExecution(client: ApiClient, executionId: string): Promise<Blob> {
-  return client.get(`/api/v1/ai/sql/executions/${enc(executionId)}/export`, { asBlob: true, headers: { Accept: "text/csv" } });
-}

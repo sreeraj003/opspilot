@@ -1203,7 +1203,59 @@ the execution result view (own delivered results, `ai.visualization.use` and `ai
 delivered result, which is the hook for Module 14's chat. `DrillDownDialog` creates the follow-up intent and opens SQL
 generation with it. Recharts loads in its own chunk only when a result is charted.
 
-## 16. Planned modular backend architecture
+## 16. Data export and report generation (Module 16)
+
+The full guide (formats, lifecycle, API, configuration, limitations) is [docs/EXPORTS.md](docs/EXPORTS.md). This
+section covers the design.
+
+### 16.1 Boundary
+
+An export request names content by id (execution, answer, saved visualization) and a format; the strict request model
+rejects SQL, rows, chart data, file names and paths. `ExportSourceLoader` reads the content itself: the result through
+Module 12's `QueryExecutionService.result()` (re-authorized delivery, data export flag, integrity, expiry), the stored
+Module 13 answer, and Module 15 configurations re-validated against the current result. Exports are owner-only;
+anything else is "not found".
+
+### 16.2 Layers
+
+```
+app/exports/
+  config.py        ExportLimits (environment defaults + administrator overrides in application_settings)
+  schemas.py       strict request model, job, status, history, options and config views
+  sources.py       ExportSourceLoader: ownership, permissions-aware loading, partial-result notices
+  document.py      ExportContent / TableContent handed to generators (no database access below this line)
+  formatting.py    exact display text, typed spreadsheet cells, company locale/currency/timezone (Modules 13/15)
+  generators/      csv, xlsx (openpyxl write-only), pdf (ReportLab), chart_renderer (Matplotlib, Agg)
+  storage.py       ExportStorage: random 256-bit keys, atomic writes, mode 600, SHA-256, orphan sweep
+  service.py       ExportService: permissions, limits, jobs, generation, download re-checks, cancel, cleanup, audit
+  runner.py        ExportJobRunner: background jobs and the periodic cleanup on the app's event loop
+  factory.py       wires Module 11/12 services for a request or a background job
+app/api/routes/exports.py   thin HTTP handlers under /api/v1/exports
+```
+
+### 16.3 Security model
+
+Creation checks the system permissions (export, view, plus answer or chart use) and the data permission's export flag
+separately; denials are audited. Generation runs in a worker thread under a cooperative deadline and a bounded output
+buffer. Files live outside the web root under keys that are never derived from input; the download path is rebuilt
+from the stored key, checked against a strict pattern, refused if it is a symlink, and verified by size and SHA-256.
+Every download re-checks permissions and the Module 12 delivery decision; a change revokes the export and deletes its
+file. Logs and audit rows hold ids, counts, hashes and error codes only (exception messages are not logged).
+
+### 16.4 Persistence and lifecycle
+
+`export_jobs` (metadata only; a trigger fixes owner and content references) and the append-only `export_events`.
+Jobs move `pending → running → completed | failed | cancelled`, then `expired` (retention) or `revoked` (access
+changed). Exports above the background threshold are queued (202) and polled; cleanup expires files, ends jobs left
+running by a restart and removes orphan files.
+
+### 16.5 Frontend
+
+`features/exports/`: `ExportMenu` (format choices filtered by `GET /exports/options`, immediate download or progress
+with cancel, permission and expiry messages), used by the execution result view, the answer panel and each
+visualization; `pages/ExportsPage` shows the export history and, for administrators, export settings.
+
+## 17. Planned modular backend architecture
 
 The backend is a modular monolith. Each business module adds its own routes, schemas, services and models in
 the existing layers:
@@ -1234,12 +1286,14 @@ Planned modules (subject to the project owner's sequencing):
 | SQL security guard | **Implemented (Module 11, section 12)** |
 | Query execution and result delivery | **Implemented (Module 12, section 13)** |
 | Answer generation and insights | **Implemented (Module 13, section 14)** |
+| Analytics visualization | **Implemented (Module 15, section 15)** |
+| Data export and reports | **Implemented (Module 16, section 16)** |
 | Conversations | Chat history |
 
 Rules for every module: route handlers stay thin, logic lives in services, persistence lives in repositories,
 dependencies are injected through `app/api/deps.py`, and no module imports another module's routes.
 
-## 17. SQL security execution pipeline
+## 18. SQL security execution pipeline
 
 Generated SQL is untrusted input. Before anything reaches the company API it passes a pipeline that is
 independent of the LLM and cannot be skipped:

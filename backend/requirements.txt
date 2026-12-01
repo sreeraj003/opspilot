@@ -16,3 +16,7 @@ cryptography==50.0.2
 tzdata==2026.6
 # SQL parsing and dialect-aware rendering for generated SQL (Module 10). Pure Python.
 sqlglot==30.35.0
+# Data export and reports (Module 16): XLSX workbooks, PDF documents and server-side chart images.
+openpyxl==3.1.5
+reportlab==5.1.2
+matplotlib==3.11.2

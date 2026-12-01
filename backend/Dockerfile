@@ -16,7 +16,12 @@ COPY alembic.ini .
 COPY migrations ./migrations
 COPY app ./app
 
-RUN useradd --system --uid 10001 --no-create-home opspilot
+RUN useradd --system --uid 10001 --no-create-home opspilot \
+    && mkdir -p /app/exports /tmp/matplotlib \
+    && chown opspilot /app/exports /tmp/matplotlib && chmod 700 /app/exports
+# Module 16: generated export files (mount a volume here) and matplotlib's cache directory.
+ENV EXPORT_STORAGE_DIR=/app/exports \
+    MPLCONFIGDIR=/tmp/matplotlib
 USER opspilot
 
 EXPOSE 8000

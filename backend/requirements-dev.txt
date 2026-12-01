@@ -2,3 +2,5 @@
 -r requirements.txt
 pytest==9.2.0
 pytest-asyncio==1.5.0
+# Reads generated PDF exports in tests (Module 16).
+pypdf==7.2.0

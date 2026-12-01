@@ -1,22 +1,20 @@
-import { Download, TableProperties } from "lucide-react";
+import { TableProperties } from "lucide-react";
 import { Suspense, lazy, useMemo, useState, type ReactNode } from "react";
 
 import { Alert } from "@/components/ui/Alert";
 import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusIndicator } from "@/components/ui/StatusIndicator";
 import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from "@/components/ui/Table";
 import { AnswerPanel } from "@/features/answers/AnswerPanel";
+import { ExportMenu, type ExportChoice } from "@/features/exports/ExportMenu";
 import { usePermissions } from "@/features/permissions/permissionsContext";
 import { Pagination } from "@/features/rbac/components";
 import { SqlCode } from "@/features/sqlGeneration/SqlCode";
 import { EXECUTION_STATUS, formatCell, formatDuration, isNumeric } from "@/features/queryExecution/labels";
-import { useExportExecution } from "@/features/queryExecution/hooks";
 import type { QueryExecutionResult } from "@/types/queryExecution";
 import { cn } from "@/utils/cn";
-import { errorMessage } from "@/utils/errors";
 import { formatDateTime } from "@/utils/format";
 
 export const RESULT_PAGE_SIZE = 25;
@@ -85,25 +83,14 @@ export function ResultTable({ result }: { result: QueryExecutionResult }) {
   );
 }
 
-function ExportButton({ executionId }: { executionId: string }) {
-  const exporter = useExportExecution();
-  const save = async () => {
-    const blob = await exporter.mutateAsync(executionId);
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `opspilot-result-${executionId}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
-  };
-  return (
-    <div className="space-y-1">
-      <Button size="sm" variant="secondary" loading={exporter.isPending} onClick={() => void save().catch(() => undefined)}>
-        <Download aria-hidden="true" className="h-4 w-4" /> Export CSV
-      </Button>
-      {exporter.isError && <Alert tone="error">{errorMessage(exporter.error, "The result could not be exported.")}</Alert>}
-    </div>
-  );
+/** Result exports through Module 16: the server reads the persisted, re-authorized result by execution id. */
+function resultExportChoices(executionId: string): ExportChoice[] {
+  return [
+    { id: "csv", label: "Result data as CSV", request: { source_type: "query_result", format: "csv", execution_id: executionId } },
+    { id: "xlsx", label: "Result data as Excel", request: { source_type: "query_result", format: "xlsx", execution_id: executionId } },
+    { id: "pdf", label: "Result data as PDF", request: { source_type: "query_result", format: "pdf", execution_id: executionId } },
+    { id: "report", label: "Full report as PDF", request: { source_type: "report", format: "pdf", execution_id: executionId } },
+  ];
 }
 
 /** One execution as the server reported it. Rows appear only when the server confirmed success and delivered them. */
@@ -169,7 +156,12 @@ export function ExecutionResultView({ result }: { result: QueryExecutionResult }
         </Suspense>
       )}
 
-      {delivered && result.can_export && hasPermission("ai.sql.result.export") && <ExportButton executionId={result.execution_id} />}
+      {delivered && result.is_own && result.can_export && hasPermission("ai.sql.result.export") && (
+        <ExportMenu
+          choices={resultExportChoices(result.execution_id)}
+          note="The report adds your latest answer and the recommended chart when you have them."
+        />
+      )}
 
       <dl className="space-y-2 text-sm" aria-label="Execution details">
         <Row label="Executed">{formatDateTime(result.started_at ?? result.created_at)}</Row>

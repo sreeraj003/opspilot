@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/Button";
 import { SkeletonText } from "@/components/ui/Skeleton";
 import { useAnswer, useExecutionAnswers, useGenerateAnswer, useRegenerateAnswer } from "@/features/answers/hooks";
 import { ANSWER_STATUS, CHANGE, CONFIDENCE, TREND, VALIDATION, answerText } from "@/features/answers/labels";
+import { ExportMenu } from "@/features/exports/ExportMenu";
+import { usePermissions } from "@/features/permissions/permissionsContext";
 import { SqlCode } from "@/features/sqlGeneration/SqlCode";
 import type { AnswerView, BusinessAnswer } from "@/types/answers";
 import type { QueryExecutionResult } from "@/types/queryExecution";
@@ -196,6 +198,9 @@ function AnswerBody({
   const confidence = CONFIDENCE[answer.confidence];
   const validation = VALIDATION[answer.validation.status];
   const canShowSql = view.source.sql_visible && Boolean(result.sql);
+  const { hasPermission } = usePermissions();
+  // A UI hint only: the server checks the export permissions and the data permission again for every export.
+  const canExport = result.can_export && hasPermission("ai.sql.result.export");
   return (
     <div className="space-y-5" aria-label="Business answer" role="article">
       <div className="flex flex-wrap items-center gap-2">
@@ -266,6 +271,19 @@ function AnswerBody({
         >
           <TableProperties aria-hidden="true" className="h-4 w-4" /> View results
         </a>
+        {canExport && (
+          <ExportMenu
+            label="Export answer"
+            choices={[
+              { id: "answer-pdf", label: "This answer as PDF", request: { source_type: "answer", format: "pdf", answer_id: view.answer_id } },
+              {
+                id: "report-pdf",
+                label: "Report with this answer as PDF",
+                request: { source_type: "report", format: "pdf", execution_id: result.execution_id, answer_id: view.answer_id },
+              },
+            ]}
+          />
+        )}
       </div>
       <p className="text-xs text-fg-muted">
         {view.regenerations_left < 1 ? "No regenerations left for this result. " : `${view.regenerations_left} regeneration${view.regenerations_left === 1 ? "" : "s"} left. `}

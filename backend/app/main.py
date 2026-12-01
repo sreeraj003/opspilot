@@ -26,6 +26,9 @@ from app.core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
 from app.core.rate_limit import InMemoryRateLimiter
 from app.core.security import AccessTokenService
 from app.database.session import Database
+from app.exports.factory import build_export_service
+from app.exports.runner import ExportJobRunner
+from app.exports.storage import ExportStorage
 from app.services.auth_service import NoDeliveryNotifier
 from app.services.password_service import PasswordService
 
@@ -65,6 +68,16 @@ def _build_lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncCont
             )
         if app.state.connector_cipher is None:
             logger.warning("CONNECTOR_ENCRYPTION_KEY is not set; connector credentials can be neither stored nor used")
+        # Module 16: background export generation and the export file cleanup sweep.
+        runner = None
+        if database is not None:
+            runner = ExportJobRunner(
+                database,
+                lambda session, r: build_export_service(app.state, settings, session, r.submit),
+                cleanup_interval_seconds=settings.export_cleanup_interval_seconds,
+            )
+            runner.start()
+        app.state.export_runner = runner
         logger.info(
             "Application started",
             extra={"version": settings.app_version, "environment": settings.app_env.value},
@@ -72,6 +85,9 @@ def _build_lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncCont
         try:
             yield
         finally:
+            if runner is not None:
+                await runner.stop()
+            app.state.export_runner = None
             await connector_http.aclose()
             app.state.connector_http = None
             await ai_http.aclose()
@@ -110,6 +126,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.connector_cipher = CredentialCipher.from_settings(settings)
     app.state.connector_policy = DestinationPolicy.from_settings(settings)
     app.state.execution_authority = ExecutionApprovalAuthority()
+    # Module 16: the controlled export file store (server-generated names only).
+    app.state.export_storage = ExportStorage(settings.export_storage_dir or None)
 
     # Middleware added last runs first: the request context wraps CORS so every
     # response, including preflights and errors, carries a request ID.

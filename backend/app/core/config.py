@@ -295,6 +295,29 @@ class Settings(BaseSettings):
     ai_viz_max_saved_per_execution: int = Field(default=20, ge=1, le=200)
     # Generations and drill-downs each user may request per minute.
     ai_viz_rate_limit_per_user: int = Field(default=30, ge=1, le=1000)
+    # --- Data export and reports (Module 16). See docs/EXPORTS.md. ------------------------------
+    # Directory for generated export files. Empty: "<system temp dir>/opspilot-exports". Only
+    # server-generated random names are written here; it should not be shared with anything else.
+    export_storage_dir: str = ""
+    # Defaults for the administrator-adjustable export settings (application setting "exports.config").
+    # How long a generated file can be downloaded; expired files are deleted by the cleanup sweep.
+    export_retention_hours: int = Field(default=24, ge=1, le=720)
+    # Most result rows one export may contain (larger results are refused, never cut silently).
+    export_max_rows: int = Field(default=100_000, ge=1, le=1_000_000)
+    # Largest generated file; a bigger file is discarded and the export fails.
+    export_max_file_bytes: int = Field(default=52_428_800, ge=10_240, le=524_288_000)
+    # Longest time one generation may take before it is abandoned and marked failed.
+    export_max_generation_seconds: int = Field(default=60, ge=5, le=1800)
+    # Result rows printed in a PDF table; the PDF says when rows are left out (use CSV or XLSX for all).
+    export_pdf_max_table_rows: int = Field(default=500, ge=10, le=20_000)
+    # Exports with more rows than this are generated in the background (0: always in the background).
+    export_background_threshold_rows: int = Field(default=2000, ge=0, le=1_000_000)
+    # Pending or running exports one user may have at once.
+    export_max_active_per_user: int = Field(default=3, ge=1, le=50)
+    # Export requests each user may make per minute.
+    export_rate_limit_per_user: int = Field(default=20, ge=1, le=1000)
+    # How often expired, failed and orphaned export files are cleaned up (0 turns the sweep off).
+    export_cleanup_interval_seconds: int = Field(default=300, ge=0, le=86_400)
     # Company display conventions, used when the application settings "business.currency" and
     # "business.locale" are not set. The currency is an ISO 4217 code; empty means "not configured"
     # (amounts are shown without a currency). The locale is a BCP 47 tag such as en-US or de-DE.
