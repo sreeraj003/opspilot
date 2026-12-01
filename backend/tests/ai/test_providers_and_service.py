@@ -33,7 +33,7 @@ from app.ai.schemas.llm import (
 from app.ai.services.llm_service import LLMRequestValidationError, LLMService
 from app.ai.services.usage_service import UsageEntry
 from tests.ai.conftest import API_KEY, MODEL, NVIDIA_URL, OTHER_KEY, FakeProvider, completion
-from tests.conftest import make_settings
+from tests.conftest import make_production_settings, make_settings
 
 MESSAGES = [
     LLMMessage(role="system", content="You are a business intelligence assistant."),
@@ -145,8 +145,7 @@ def test_invalid_api_key_error_never_echoes_the_key() -> None:
 
 def test_production_refuses_plain_http_openai_compatible_endpoint() -> None:
     with pytest.raises(ValidationError, match="OPENAI_COMPATIBLE_BASE_URL"):
-        make_settings(app_env="production", secret_key="s" * 40, database_url="postgresql://u:p@db/app",
-                      openai_compatible_base_url="http://localhost:11434/v1")
+        make_production_settings(openai_compatible_base_url="http://localhost:11434/v1")
 
 
 # --- provider interface and registry ---------------------------------------------------------------------------

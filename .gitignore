@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!.env.production.example
 
 # OS / editor
 .DS_Store
@@ -9,3 +10,12 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Module 18: deployment secrets and local state
+deploy/certs/*.pem
+deploy/certs/*.key
+deploy/certs/*.crt
+backups/
+.env.bak*
+deploy/trust/*.pem
+deploy/trust/*.crt

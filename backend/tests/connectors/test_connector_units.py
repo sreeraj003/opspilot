@@ -25,7 +25,7 @@ from app.connectors.security.credentials import (
 )
 from app.connectors.security.destinations import DestinationError, DestinationPolicy
 from app.connectors.trusted import CONNECTOR_TEST_SQL, ExecutionApprovalAuthority, ValidatedQueryRequest
-from tests.conftest import make_settings
+from tests.conftest import make_production_settings, make_settings
 
 KEY = b"k" * 32
 OLD_KEY = b"o" * 32
@@ -108,12 +108,11 @@ def test_missing_key_never_falls_back_to_plaintext() -> None:
 
 
 def test_production_rejects_http_and_loopback_networks() -> None:
-    base = {"app_env": "production", "secret_key": "p" * 40, "database_url": "postgresql://u:p@db/x"}
     with pytest.raises(ValidationError, match="CONNECTOR_ALLOW_HTTP"):
-        make_settings(**base, connector_allow_http=True)
+        make_production_settings(connector_allow_http=True)
     with pytest.raises(ValidationError, match="loopback"):
-        make_settings(**base, connector_allowed_private_networks="127.0.0.0/8")
-    production = make_settings(**base, connector_allowed_private_networks="10.0.0.0/8")
+        make_production_settings(connector_allowed_private_networks="127.0.0.0/8")
+    production = make_production_settings(connector_allowed_private_networks="10.0.0.0/8")
     assert production.connector_http_allowed is False and production.connector_loopback_allowed is False
     assert make_settings(connector_allow_http=True).connector_http_allowed is True
     with pytest.raises(ValidationError):

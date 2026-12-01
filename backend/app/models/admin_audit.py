@@ -38,6 +38,8 @@ class AdminAuditEventType:
     SETTING_DELETED = "application_setting_deleted"
     SECRET_SET = "secret_set"
     SECRET_CLEARED = "secret_cleared"
+    # Module 18: stored secrets re-encrypted with a new CONNECTOR_ENCRYPTION_KEY (counts only).
+    SECRETS_ROTATED = "secrets_rotated"
     CONFIG_TESTED = "configuration_tested"
     RETENTION_APPLIED = "audit_retention_applied"
     PERMISSION_DENIED = "permission_denied"

@@ -637,3 +637,77 @@ def _assert_admin_structure(engine: Engine) -> None:
                       "sql_execution_events", "admin_audit_events"):
             assert f"trg_{table}_protect_delete" in triggers
         assert "trg_auth_events_protect_update" in triggers
+
+
+# --- Module 18: migration status and the migration lock ------------------------------------------------------------
+
+
+def test_migration_status_distinguishes_pending_current_and_newer_schemas(
+    empty_database: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from app.cli import operations
+
+    monkeypatch.setattr(operations, "_sync_database_url", lambda: empty_database)
+
+    empty = operations.read_migration_state(empty_database)
+    assert empty.current == () and empty.known and not empty.up_to_date
+    assert operations.migration_status() == operations.MigrationExit.PENDING
+
+    command.upgrade(alembic_config(empty_database), "head")
+    assert operations.read_migration_state(empty_database).up_to_date
+    assert operations.migration_status() == operations.MigrationExit.CURRENT
+
+    # A schema written by a newer release: this release must refuse to run on it.
+    engine = create_engine(empty_database)
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("UPDATE alembic_version SET version_num = '9999'"))
+    finally:
+        engine.dispose()
+    assert not operations.read_migration_state(empty_database).known
+    assert operations.migration_status() == operations.MigrationExit.UNKNOWN_REVISION
+    output = capsys.readouterr()
+    assert "newer OpsPilot release" in output.err
+    assert make_url(empty_database).password not in output.out + output.err
+
+
+def test_concurrent_migration_runs_wait_for_the_lock(empty_database: str) -> None:
+    import re
+    import threading
+
+    env_source = (BACKEND_DIR / "migrations" / "env.py").read_text(encoding="utf-8")
+    match = re.search(r"_MIGRATION_LOCK_KEY = ([0-9_]+)", env_source)
+    assert match is not None
+    key = int(match.group(1).replace("_", ""))
+
+    holder = create_engine(empty_database)
+    errors: list[BaseException] = []
+
+    def migrate() -> None:
+        try:
+            command.upgrade(alembic_config(empty_database), "head")
+        except BaseException as exc:  # pragma: no cover - reported below
+            errors.append(exc)
+
+    try:
+        with holder.connect() as connection:
+            connection.execute(text("SELECT pg_advisory_lock(:key)"), {"key": key})
+            runner = threading.Thread(target=migrate, daemon=True)
+            runner.start()
+            runner.join(timeout=2)
+            assert runner.is_alive(), "the migration must wait while another run holds the lock"
+            inspector_engine = create_engine(empty_database)
+            try:
+                assert "users" not in _tables(inspector_engine)
+            finally:
+                inspector_engine.dispose()
+            connection.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": key})
+        runner.join(timeout=60)
+        assert not runner.is_alive() and not errors
+    finally:
+        holder.dispose()
+    engine = create_engine(empty_database)
+    try:
+        assert "users" in _tables(engine)
+    finally:
+        engine.dispose()

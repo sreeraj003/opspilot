@@ -13,7 +13,7 @@
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import Connection, create_engine, pool
+from sqlalchemy import Connection, create_engine, pool, text
 
 import app.models  # noqa: F401  (registers models on Base.metadata)
 from app.core.config import Settings, get_settings
@@ -25,6 +25,9 @@ if config.config_file_name is not None and config.attributes.get("configure_logg
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
+
+# Arbitrary constant identifying the OpsPilot migration lock (pg_advisory_xact_lock).
+_MIGRATION_LOCK_KEY = 7_220_118_018
 
 
 def _database_url() -> str:
@@ -71,6 +74,10 @@ def run_migrations_online() -> None:
         with engine.connect() as connection:
             _configure(connection)
             with context.begin_transaction():
+                # Module 18: one migration run at a time. A second runner (for example a backend started with
+                # RUN_MIGRATIONS=true while the migrate service runs) waits here instead of racing. The lock
+                # is released with the transaction, which also rolls back every pending migration on failure.
+                connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _MIGRATION_LOCK_KEY})
                 context.run_migrations()
     finally:
         engine.dispose()

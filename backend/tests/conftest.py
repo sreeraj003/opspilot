@@ -53,6 +53,21 @@ def make_settings(**overrides: Any) -> Settings:
     return Settings(_env_file=None, **values)  # type: ignore[call-arg]
 
 
+# A complete, valid production configuration (Module 18 production checks). Tests that exercise one
+# production rule start from it and change only the value under test.
+PRODUCTION_BASE: dict[str, Any] = {
+    "app_env": "production",
+    "secret_key": "k" * 48,
+    "database_url": "postgresql+psycopg://opspilot:Zq7mV2pL9xR4tN8wB3yH@db:5432/opspilot",
+    "connector_encryption_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+    "cors_origins": "https://bi.acme.example",
+}
+
+
+def make_production_settings(**overrides: Any) -> Settings:
+    return make_settings(**{**PRODUCTION_BASE, **overrides})
+
+
 class _TestEnvironment(BaseSettings):
     """Reads only the test-database variables (environment first, then .env files)."""
 

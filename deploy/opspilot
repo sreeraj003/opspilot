@@ -1,0 +1,793 @@
+#!/usr/bin/env bash
+# OpsPilot AI installation management (Module 18). Linux, Docker Engine 24+ and Docker Compose v2.
+#
+#   ./deploy/opspilot help
+#
+# Every command works on THIS installation only: the folder this script lives in, its .env and
+# its Docker Compose project. Nothing is sent to any central service.
+set -Eeuo pipefail
+umask 077
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ENV_FILE="$ROOT/.env"
+ENV_EXAMPLE="$ROOT/.env.production.example"
+COMPOSE_FILE="$ROOT/docker-compose.prod.yml"
+MIN_DOCKER_MAJOR=24
+MIN_COMPOSE="2.20.0"
+MIN_DISK_GB=10
+MIN_MEMORY_MB=3500
+
+# --- output -----------------------------------------------------------------------------------------------------------
+
+if [[ -t 1 ]]; then
+    C_RED=$'\e[31m' C_GREEN=$'\e[32m' C_YELLOW=$'\e[33m' C_BOLD=$'\e[1m' C_RESET=$'\e[0m'
+else
+    C_RED="" C_GREEN="" C_YELLOW="" C_BOLD="" C_RESET=""
+fi
+info() { printf '%s\n' "$*"; }
+step() { printf '\n%s==> %s%s\n' "$C_BOLD" "$*" "$C_RESET"; }
+ok() { printf '  %s[ok]%s   %s\n' "$C_GREEN" "$C_RESET" "$*"; }
+warn() { printf '  %s[warn]%s %s\n' "$C_YELLOW" "$C_RESET" "$*" >&2; }
+fail() { printf '  %s[fail]%s %s\n' "$C_RED" "$C_RESET" "$*" >&2; }
+die() { printf '%sError:%s %s\n' "$C_RED" "$C_RESET" "$*" >&2; exit 1; }
+
+# --- .env helpers (values are read as text, never sourced or executed) ---------------------------------------------------
+
+env_get() {
+    local key="$1" default="${2:-}" line
+    [[ -f "$ENV_FILE" ]] || { printf '%s' "$default"; return; }
+    line="$(grep -E "^${key}=" "$ENV_FILE" | tail -n 1 || true)"
+    if [[ -z "$line" ]]; then printf '%s' "$default"; else printf '%s' "${line#*=}"; fi
+}
+
+env_set() {
+    local key="$1" value="$2" tmp
+    tmp="$(mktemp "$ENV_FILE.XXXXXX")"
+    KEY="$key" VALUE="$value" awk '
+        BEGIN { done = 0 }
+        index($0, ENVIRON["KEY"] "=") == 1 { if (!done) { print ENVIRON["KEY"] "=" ENVIRON["VALUE"]; done = 1 }; next }
+        { print }
+        END { if (!done) print ENVIRON["KEY"] "=" ENVIRON["VALUE"] }
+    ' "$ENV_FILE" >"$tmp"
+    chmod 600 "$tmp"
+    mv "$tmp" "$ENV_FILE"
+}
+
+require_env() {
+    [[ -f "$ENV_FILE" ]] || die "No .env in $ROOT. Run './deploy/opspilot install' (or 'init-env') first."
+    local mode
+    mode="$(stat -c '%a' "$ENV_FILE")"
+    if [[ "$mode" != "600" && "$mode" != "400" ]]; then
+        warn ".env has permissions $mode; tightening to 600 (it holds secrets)."
+        chmod 600 "$ENV_FILE"
+    fi
+}
+
+project() { env_get OPSPILOT_PROJECT_NAME opspilot-prod; }
+image_tag() { env_get OPSPILOT_IMAGE_TAG latest; }
+
+backup_dir() {
+    local dir
+    dir="$(env_get BACKUP_DIR ./backups)"
+    [[ "$dir" == /* ]] || dir="$ROOT/${dir#./}"
+    printf '%s' "$dir"
+}
+
+compose() {
+    docker compose --project-directory "$ROOT" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
+}
+
+# For commands that need no input: never consume the operator's terminal input.
+compose_q() { compose "$@" </dev/null; }
+
+# docker compose exec allocates a TTY only when we have one (scripts, cron and CI have none).
+compose_exec() {
+    if [[ -t 0 && -t 1 ]]; then compose exec "$@"; else compose exec -T "$@"; fi
+}
+
+is_running() { [[ -n "$(compose ps --status running -q "$1" 2>/dev/null)" ]]; }
+
+confirm() {
+    local prompt="$1" expected="$2" answer
+    [[ -t 0 ]] || die "Confirmation required: run interactively or pass --yes."
+    printf '%s\n%sType %s to continue:%s ' "$prompt" "$C_BOLD" "$expected" "$C_RESET"
+    read -r answer
+    [[ "$answer" == "$expected" ]] || die "Not confirmed. Nothing was changed."
+}
+
+# --- secrets -------------------------------------------------------------------------------------------------------------
+
+random_alnum() {  # $1 characters from [A-Za-z0-9]
+    local out=""
+    while ((${#out} < $1)); do
+        out+="$(head -c 96 /dev/urandom | base64 -w0 | tr -dc 'A-Za-z0-9')"
+    done
+    printf '%s' "${out:0:$1}"
+}
+random_token_urlsafe() { head -c "$1" /dev/urandom | base64 -w0 | tr '+/' '-_' | tr -d '='; }
+random_aes_key() { head -c 32 /dev/urandom | base64 -w0; }
+
+# --- prerequisites ---------------------------------------------------------------------------------------------------------
+
+version_ge() { [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n 1)" == "$2" ]]; }
+
+port_in_use() {
+    local port="$1"
+    if command -v ss >/dev/null 2>&1; then
+        ss -H -ltn "sport = :$port" 2>/dev/null | grep -q .
+    else
+        return 1
+    fi
+}
+
+cmd_check() {
+    local errors=0
+    step "Checking prerequisites"
+    if [[ "$(uname -s)" == "Linux" ]]; then ok "Linux $(uname -r)"; else warn "Not Linux ($(uname -s)); only Linux servers are supported for production."; fi
+
+    if ! command -v docker >/dev/null 2>&1; then
+        fail "Docker is not installed (https://docs.docker.com/engine/install/)."; errors=$((errors + 1))
+    elif ! docker info >/dev/null 2>&1; then
+        fail "Docker daemon not reachable. Start it ('sudo systemctl start docker') or add this user to the docker group."
+        errors=$((errors + 1))
+    else
+        local server_version major
+        server_version="$(docker version --format '{{.Server.Version}}' 2>/dev/null || echo 0)"
+        major="${server_version%%.*}"
+        if ((major >= MIN_DOCKER_MAJOR)); then ok "Docker Engine $server_version"; else fail "Docker Engine $server_version is too old (need $MIN_DOCKER_MAJOR+)."; errors=$((errors + 1)); fi
+        local compose_version
+        compose_version="$(docker compose version --short 2>/dev/null || echo 0)"
+        compose_version="${compose_version#v}"
+        if version_ge "$compose_version" "$MIN_COMPOSE"; then ok "Docker Compose $compose_version"; else fail "Docker Compose v2 $MIN_COMPOSE+ required (found: $compose_version)."; errors=$((errors + 1)); fi
+        local root avail_kb
+        root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)"
+        avail_kb="$(df -Pk "$root" 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)"
+        if ((avail_kb / 1024 / 1024 >= MIN_DISK_GB)); then ok "Disk space for Docker: $((avail_kb / 1024 / 1024)) GB free"; else warn "Only $((avail_kb / 1024 / 1024)) GB free for Docker ($root); $MIN_DISK_GB GB or more recommended."; fi
+    fi
+
+    if command -v systemctl >/dev/null 2>&1; then
+        if systemctl is-enabled docker >/dev/null 2>&1; then ok "Docker starts at boot"; else warn "Docker is not enabled at boot: run 'sudo systemctl enable docker' so OpsPilot comes back after a restart."; fi
+    fi
+
+    local mem_mb
+    mem_mb="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)"
+    if ((mem_mb >= MIN_MEMORY_MB)); then ok "Memory: $mem_mb MB"; else warn "Memory: $mem_mb MB; 4 GB or more recommended."; fi
+
+    for tool in curl awk sed grep base64 sha256sum; do
+        if command -v "$tool" >/dev/null 2>&1; then :; else fail "Required tool missing: $tool"; errors=$((errors + 1)); fi
+    done
+    [[ -r /dev/urandom ]] || { fail "/dev/urandom is not readable (needed to generate secrets)."; errors=$((errors + 1)); }
+    command -v git >/dev/null 2>&1 || warn "git not found: needed only to fetch new releases."
+
+    local http_port https_port
+    http_port="$(env_get HTTP_PORT 80)"; https_port="$(env_get HTTPS_PORT 443)"
+    for port in "$http_port" "$https_port"; do
+        if port_in_use "$port" && ! { [[ -f "$ENV_FILE" ]] && is_running proxy; }; then
+            fail "Port $port is already in use by another program."; errors=$((errors + 1))
+        else
+            ok "Port $port available"
+        fi
+    done
+
+    if [[ -f "$ENV_FILE" ]]; then
+        ok ".env present (mode $(stat -c '%a' "$ENV_FILE"))"
+    else
+        info "  .env not created yet (the installer creates it)."
+    fi
+    if ((errors > 0)); then
+        die "$errors prerequisite(s) failed. Fix them and run the command again."
+    fi
+    ok "All required prerequisites met."
+}
+
+# --- configuration ---------------------------------------------------------------------------------------------------------
+
+valid_domain() { [[ "$1" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]; }
+
+cmd_init_env() {
+    local domain="" tls="" https_port="" force=0
+    while (($#)); do
+        case "$1" in
+            --domain) domain="${2:-}"; shift 2 ;;
+            --tls) tls="${2:-}"; shift 2 ;;
+            --https-port) https_port="${2:-}"; shift 2 ;;
+            --force) force=1; shift ;;
+            *) die "Unknown option for init-env: $1" ;;
+        esac
+    done
+    [[ -f "$ENV_EXAMPLE" ]] || die "Missing $ENV_EXAMPLE."
+    if [[ -f "$ENV_FILE" ]]; then
+        ((force)) || die ".env already exists. It holds this installation's secrets and is never overwritten. (--force keeps a copy as .env.bak.<time> and creates a new one with NEW secrets: existing encrypted credentials and the database password would no longer match.)"
+        cp -p "$ENV_FILE" "$ENV_FILE.bak.$(date -u +%Y%m%dT%H%M%SZ)"
+    fi
+    step "Creating .env"
+    if [[ -z "$domain" ]]; then
+        [[ -t 0 ]] || die "Pass --domain <host name> (non-interactive)."
+        read -r -p "Host name users will open (e.g. opspilot.company.com): " domain
+    fi
+    valid_domain "$domain" || die "Not a valid host name: $domain"
+    if [[ -z "$tls" ]]; then
+        if [[ -t 0 ]]; then
+            info "TLS certificate:"
+            info "  1) Let's Encrypt (public DNS name; ports 80 and 443 reachable from the internet)"
+            info "  2) Internal CA managed by the proxy (internal networks)"
+            info "  3) My own certificate files in deploy/certs/"
+            local choice
+            read -r -p "Choose 1, 2 or 3 [2]: " choice
+            case "${choice:-2}" in
+                1) read -r -p "E-mail for Let's Encrypt expiry notices: " tls ;;
+                2) tls="internal" ;;
+                3) tls="/certs/fullchain.pem /certs/privkey.pem"; info "  Put fullchain.pem and privkey.pem in $ROOT/deploy/certs/ before starting." ;;
+                *) die "Invalid choice." ;;
+            esac
+        else
+            tls="internal"
+        fi
+    fi
+    [[ -n "$tls" ]] || die "TLS setting is empty."
+
+    cp "$ENV_EXAMPLE" "$ENV_FILE"
+    chmod 600 "$ENV_FILE"
+    local origin="https://$domain"
+    if [[ -n "$https_port" ]]; then
+        env_set HTTPS_PORT "$https_port"
+        [[ "$https_port" == "443" ]] || origin="https://$domain:$https_port"
+    fi
+    env_set OPSPILOT_DOMAIN "$domain"
+    env_set OPSPILOT_TLS "$tls"
+    env_set CORS_ORIGINS "$origin"
+    env_set FRONTEND_BASE_URL "$origin"
+    env_set POSTGRES_PASSWORD "$(random_alnum 32)"
+    env_set SECRET_KEY "$(random_token_urlsafe 48)"
+    env_set CONNECTOR_ENCRYPTION_KEY "$(random_aes_key)"
+    ok "Created $ENV_FILE (mode 600) for $origin"
+    ok "Generated POSTGRES_PASSWORD, SECRET_KEY and CONNECTOR_ENCRYPTION_KEY"
+    info ""
+    info "  ${C_BOLD}Store a copy of .env in your password manager or vault now.${C_RESET}"
+    info "  Without CONNECTOR_ENCRYPTION_KEY, stored connector and AI keys cannot be decrypted;"
+    info "  without POSTGRES_PASSWORD the backend cannot reach the restored database."
+    info ""
+    info "  Optional now or later: AI provider (NVIDIA_API_KEY, NVIDIA_MODEL), connector hosts"
+    info "  (CONNECTOR_ALLOWED_HOSTS) and limits. Edit .env, then './deploy/opspilot restart'."
+}
+
+compose_check() {
+    require_env
+    compose --profile tools config -q || die "docker-compose.prod.yml is not valid with this .env."
+    local tls
+    tls="$(env_get OPSPILOT_TLS)"
+    if [[ "$tls" == /certs/* ]]; then
+        local file
+        for file in $tls; do
+            [[ -f "$ROOT/deploy/certs/${file#/certs/}" ]] || die "Certificate file missing: deploy/certs/${file#/certs/}"
+        done
+    fi
+}
+
+missing_settings_report() {
+    # New settings shipped by a release show up here; their defaults apply until set.
+    local key missing=()
+    while IFS= read -r key; do
+        grep -qE "^${key}=" "$ENV_FILE" || missing+=("$key")
+    done < <(grep -oE '^[A-Z][A-Z0-9_]*=' "$ENV_EXAMPLE" | tr -d '=')
+    if ((${#missing[@]})); then
+        warn "Settings in .env.production.example but not in .env (defaults apply): ${missing[*]}"
+    fi
+}
+
+# --- lifecycle -------------------------------------------------------------------------------------------------------------
+
+build_images() {
+    step "Building images"
+    compose build --pull
+}
+
+run_migrations() {
+    step "Applying database migrations"
+    compose up -d --wait db
+    if ! compose run --rm migrate; then
+        fail "Migration failed. All of its changes were rolled back; the database is unchanged."
+        info "  See docs/deployment/TROUBLESHOOTING.md. The previous release can be started with './deploy/opspilot rollback'."
+        return 1
+    fi
+}
+
+start_stack() {
+    step "Starting OpsPilot"
+    compose up -d --wait --wait-timeout "${OPSPILOT_WAIT_TIMEOUT:-300}" db backend frontend proxy
+    compose ps
+}
+
+cmd_install() {
+    local init_args=()
+    while (($#)); do
+        case "$1" in
+            --domain | --tls | --https-port) init_args+=("$1" "${2:-}"); shift 2 ;;
+            *) die "Unknown option for install: $1" ;;
+        esac
+    done
+    cmd_check
+    if [[ -f "$ENV_FILE" ]]; then
+        info "Using the existing .env (secrets are never regenerated)."
+    else
+        cmd_init_env "${init_args[@]}"
+    fi
+    compose_check
+    build_images
+    run_migrations
+    start_stack
+    step "Installed"
+    info "  Open $(env_get CORS_ORIGINS)"
+    if admin_exists; then
+        info "  An installation administrator already exists."
+    else
+        info "  Next: create the first administrator (once):  ./deploy/opspilot create-admin"
+    fi
+    info "  Then verify the deployment:                     ./deploy/opspilot verify"
+    info "  And schedule backups (see docs/deployment/BACKUP_RESTORE.md)."
+}
+
+cmd_start() { require_env; start_stack; }
+
+cmd_stop() {
+    require_env
+    step "Stopping OpsPilot (data is kept)"
+    compose stop proxy frontend backend db
+}
+
+cmd_restart() {
+    require_env
+    local services=("$@")
+    ((${#services[@]})) || services=(db backend frontend proxy)
+    step "Restarting ${services[*]} (picks up .env changes)"
+    compose up -d --wait --force-recreate --no-build "${services[@]}"
+}
+
+cmd_status() {
+    require_env
+    compose ps -a
+    if is_running backend; then
+        echo
+        compose exec -T backend python -m app.cli migration-status || true
+        compose exec -T backend python -c "import json, urllib.request; print('Database:', json.load(urllib.request.urlopen('http://127.0.0.1:8000/health/database', timeout=8))['status'])" 2>/dev/null || echo "Database: unavailable"
+    fi
+}
+
+cmd_logs() { require_env; compose logs --tail="${OPSPILOT_LOG_LINES:-200}" -f "$@"; }
+
+cmd_cli() {
+    require_env
+    is_running backend || die "The backend is not running ('./deploy/opspilot start')."
+    compose_exec backend python -m app.cli "$@"
+}
+
+admin_exists() {
+    local count
+    count="$(compose_q exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT count(*) FROM users WHERE is_superuser"' 2>/dev/null || echo 0)"
+    [[ "${count//[[:space:]]/}" =~ ^[1-9][0-9]*$ ]]
+}
+
+cmd_create_admin() { cmd_cli create-admin "$@"; }
+
+cmd_migrate() {
+    require_env
+    local skip_backup=0
+    [[ "${1:-}" == "--skip-backup" ]] && skip_backup=1
+    if ((skip_backup == 0)) && is_running db; then cmd_backup --verify; fi
+    compose stop backend
+    run_migrations
+    start_stack
+}
+
+# --- backup and restore ------------------------------------------------------------------------------------------------------
+
+db_sh() { compose exec -T db sh -c "$1"; }
+
+schema_revision() { db_sh 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT version_num FROM alembic_version" 2>/dev/null' | tr -d '[:space:]' || true; }
+
+cmd_backup() {
+    require_env
+    local verify=0 with_env=0 with_exports=0 prune=0
+    while (($#)); do
+        case "$1" in
+            --verify) verify=1 ;;
+            --with-env) with_env=1 ;;
+            --with-exports) with_exports=1 ;;
+            --prune) prune=1 ;;
+            *) die "Unknown option for backup: $1" ;;
+        esac
+        shift
+    done
+    is_running db || die "The database is not running ('./deploy/opspilot start')."
+    local dir name dump
+    dir="$(backup_dir)"
+    mkdir -p "$dir"
+    chmod 700 "$dir"
+    name="$(project)-$(date -u +%Y%m%dT%H%M%SZ)"
+    dump="$dir/$name.dump"
+    step "Backing up the database to $dump"
+    db_sh 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom --compress=6 --no-owner --no-privileges' >"$dump.partial"
+    [[ -s "$dump.partial" ]] || { rm -f "$dump.partial"; die "pg_dump produced no output."; }
+    mv "$dump.partial" "$dump"
+    (cd "$dir" && sha256sum "$name.dump" >"$name.dump.sha256")
+    {
+        echo "created_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        echo "project=$(project)"
+        echo "schema_revision=$(schema_revision)"
+        echo "release=$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo unknown)"
+        echo "postgres=$(db_sh 'postgres --version' | awk '{print $NF}')"
+    } >"$dir/$name.meta"
+    ok "Database dump $(du -h "$dump" | cut -f1) (schema $(schema_revision))"
+    if ((with_exports)) && is_running backend; then
+        compose exec -T backend tar -C /app/exports -czf - . >"$dir/$name.exports.tar.gz"
+        ok "Export files archived"
+    fi
+    if ((with_env)); then
+        cp -p "$ENV_FILE" "$dir/$name.env"
+        chmod 600 "$dir/$name.env"
+        warn "$name.env contains every secret of this installation. Store it encrypted and separately."
+    fi
+    chmod 600 "$dir/$name".*
+    if ((verify)); then verify_backup_file "$dump"; fi
+    if ((prune)); then prune_backups "$dir"; fi
+    info "$dump"
+}
+
+prune_backups() {
+    local dir="$1" days
+    days="$(env_get BACKUP_RETENTION_DAYS 14)"
+    [[ "$days" =~ ^[0-9]+$ ]] || die "BACKUP_RETENTION_DAYS must be a number."
+    ((days > 0)) || { info "BACKUP_RETENTION_DAYS=0: keeping every backup."; return; }
+    step "Removing backups older than $days days from $dir"
+    find "$dir" -maxdepth 1 -type f -name "$(project)-*" -mtime "+$days" -print -delete
+}
+
+verify_backup_file() {
+    local file="$1" scratch
+    [[ -f "$file" ]] || die "No such backup: $file"
+    step "Verifying $(basename "$file")"
+    if [[ -f "$file.sha256" ]]; then
+        (cd "$(dirname "$file")" && sha256sum --quiet -c "$(basename "$file").sha256") || die "Checksum mismatch: the backup is damaged."
+        ok "Checksum matches"
+    else
+        warn "No .sha256 file next to the backup; checksum not verified."
+    fi
+    db_sh 'pg_restore --list' <"$file" >/dev/null || die "pg_restore cannot read the archive."
+    ok "Archive is readable"
+    # Full test restore into a temporary database that is dropped afterwards.
+    scratch="opspilot_verify_$(random_alnum 8 | tr 'A-Z' 'a-z')"
+    db_sh "createdb -U \"\$POSTGRES_USER\" $scratch"
+    local status=0 tables revision
+    db_sh "pg_restore -U \"\$POSTGRES_USER\" -d $scratch --no-owner --no-privileges --exit-on-error" <"$file" || status=$?
+    if ((status == 0)); then
+        tables="$(db_sh "psql -U \"\$POSTGRES_USER\" -d $scratch -tAc \"SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'\"" | tr -d '[:space:]')"
+        revision="$(db_sh "psql -U \"\$POSTGRES_USER\" -d $scratch -tAc 'SELECT version_num FROM alembic_version'" | tr -d '[:space:]')"
+    fi
+    db_sh "dropdb -U \"\$POSTGRES_USER\" --if-exists $scratch"
+    ((status == 0)) || die "Test restore failed: the backup cannot be restored."
+    ok "Test restore succeeded: $tables tables, schema revision $revision"
+}
+
+cmd_verify_backup() {
+    require_env
+    [[ $# -eq 1 ]] || die "Usage: ./deploy/opspilot verify-backup <file.dump>"
+    is_running db || die "The database is not running ('./deploy/opspilot start')."
+    verify_backup_file "$1"
+}
+
+cmd_restore() {
+    require_env
+    local file="" assume_yes=0 safety=1
+    while (($#)); do
+        case "$1" in
+            --yes) assume_yes=1 ;;
+            --no-safety-backup) safety=0 ;;
+            -*) die "Unknown option for restore: $1" ;;
+            *) file="$1" ;;
+        esac
+        shift
+    done
+    [[ -n "$file" ]] || die "Usage: ./deploy/opspilot restore <file.dump> [--yes]"
+    file="$(cd "$(dirname "$file")" && pwd)/$(basename "$file")"
+    compose up -d --wait db
+    verify_backup_file "$file"
+    local db_name stamp previous
+    db_name="$(env_get POSTGRES_DB opspilot)"
+    stamp="$(date -u +%Y%m%d%H%M%S)"
+    previous="${db_name}_before_restore_${stamp}"
+    if ((assume_yes == 0)); then
+        confirm "This replaces the current OpsPilot data with $(basename "$file"). The current database is kept as '$previous' until you drop it." "RESTORE"
+    fi
+    if ((safety)); then cmd_backup; fi
+    step "Restoring"
+    compose stop proxy backend
+    local restoring="${db_name}_restoring_${stamp}"
+    db_sh "createdb -U \"\$POSTGRES_USER\" $restoring"
+    if ! db_sh "pg_restore -U \"\$POSTGRES_USER\" -d $restoring --no-owner --no-privileges --exit-on-error" <"$file"; then
+        db_sh "dropdb -U \"\$POSTGRES_USER\" --if-exists $restoring"
+        compose up -d --wait backend proxy
+        die "Restore failed; the current database was not touched."
+    fi
+    # Swap names. The previous database is renamed, never dropped.
+    db_sh "psql -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d postgres <<SQL
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$db_name' AND pid <> pg_backend_pid();
+ALTER DATABASE \"$db_name\" RENAME TO \"$previous\";
+ALTER DATABASE \"$restoring\" RENAME TO \"$db_name\";
+SQL"
+    ok "Restored into '$db_name'; previous data kept as '$previous'."
+    if ! run_migrations; then
+        die "The restored data could not be migrated to this release. To undo: see docs/deployment/BACKUP_RESTORE.md, 'Undo a restore'."
+    fi
+    start_stack
+    info ""
+    info "  After checking the application, remove the previous database to free space:"
+    info "    docker compose -f docker-compose.prod.yml exec db sh -c 'dropdb -U \"\$POSTGRES_USER\" $previous'"
+}
+
+# --- upgrade and rollback ------------------------------------------------------------------------------------------------------
+
+tag_rollback_images() {
+    local p tag svc
+    p="$(project)"; tag="$(image_tag)"
+    for svc in backend frontend; do
+        if docker image inspect "$p-$svc:$tag" >/dev/null 2>&1; then
+            docker image tag "$p-$svc:$tag" "$p-$svc:rollback"
+        fi
+    done
+}
+
+cmd_upgrade() {
+    require_env
+    local skip_backup=0
+    while (($#)); do
+        case "$1" in
+            --skip-backup) skip_backup=1 ;;
+            *) die "Unknown option for upgrade: $1" ;;
+        esac
+        shift
+    done
+    step "Upgrading to $(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo 'the code in this folder')"
+    compose_check
+    missing_settings_report
+    compose up -d --wait db
+    if ((skip_backup)); then
+        warn "Skipping the pre-upgrade backup (--skip-backup)."
+    else
+        cmd_backup --verify
+    fi
+    tag_rollback_images
+    ok "Current images kept as :rollback"
+    build_images
+    step "Validating configuration with the new release"
+    compose run --rm --no-deps backend python -m app.cli check-config || die "Fix .env for the new release, then run upgrade again. Nothing was changed."
+    compose stop backend
+    if ! run_migrations; then
+        warn "Starting the previous release again."
+        cmd_rollback --yes
+        exit 1
+    fi
+    start_stack
+    step "Upgrade complete"
+    info "  Run './deploy/opspilot verify' to check the deployment."
+}
+
+cmd_rollback() {
+    require_env
+    local p tag svc assume_yes=0
+    [[ "${1:-}" == "--yes" ]] && assume_yes=1
+    p="$(project)"; tag="$(image_tag)"
+    for svc in backend frontend; do
+        docker image inspect "$p-$svc:rollback" >/dev/null 2>&1 || die "No :rollback image for $svc (rollback is available after an upgrade)."
+    done
+    ((assume_yes)) || confirm "This starts the images that ran before the last upgrade." "ROLLBACK"
+    step "Rolling back to the previous images"
+    for svc in backend frontend; do docker image tag "$p-$svc:rollback" "$p-$svc:$tag"; done
+    compose up -d --wait db
+    local status=0
+    compose run --rm --no-deps backend python -m app.cli migration-status || status=$?
+    if ((status == 4)); then
+        fail "The database was already migrated by the newer release; the previous release cannot use it."
+        info "  Restore the backup taken before the upgrade, then start:"
+        info "    ./deploy/opspilot restore $(backup_dir)/<pre-upgrade>.dump"
+        info "  (restore runs the previous release's migrations, which are already applied in that backup)."
+        exit 1
+    fi
+    compose up -d --wait --no-build db backend frontend proxy
+    ok "Previous release running. Its source is not changed: check out the matching git tag before the next build."
+}
+
+json_escape() {
+    local s="${1//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    printf '%s' "$s"
+}
+
+# --- verification ------------------------------------------------------------------------------------------------------------
+
+cmd_verify() {
+    require_env
+    local login_email="" failures=0
+    [[ "${1:-}" == "--login" ]] && login_email="${2:-}"
+    local domain https_port base resolve cacert tmp
+    domain="$(env_get OPSPILOT_DOMAIN)"; https_port="$(env_get HTTPS_PORT 443)"
+    base="https://$domain:$https_port"
+    # --noproxy: talk to this server directly even when HTTPS_PROXY is set for outbound traffic.
+    resolve=(--noproxy '*' --resolve "$domain:$https_port:127.0.0.1")
+    tmp="$(mktemp -d)"
+    # shellcheck disable=SC2064  # expand now: the directory name is fixed
+    trap "rm -rf '$tmp'" EXIT
+    local password=""
+    if [[ -n "$login_email" ]]; then
+        # Asked first, before any command that could read the terminal.
+        [[ -t 0 ]] || die "--login needs an interactive terminal (the password is read hidden)."
+        read -r -s -p "Password for $login_email: " password; echo
+    fi
+
+    step "Containers"
+    local svc state health
+    for svc in db backend frontend proxy; do
+        state="$(docker inspect -f '{{.State.Status}}' "$(compose ps -q "$svc" 2>/dev/null | head -n 1)" 2>/dev/null || echo missing)"
+        health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$(compose ps -q "$svc" 2>/dev/null | head -n 1)" 2>/dev/null || echo missing)"
+        if [[ "$state" == running && "$health" == healthy ]]; then ok "$svc running, healthy"; else fail "$svc: $state / $health"; failures=$((failures + 1)); fi
+    done
+
+    step "Configuration and schema"
+    if compose_q exec -T backend python -m app.cli check-config; then :; else failures=$((failures + 1)); fi
+    if compose_q exec -T backend python -m app.cli migration-status >/dev/null; then ok "Schema matches this release"; else fail "Schema does not match this release"; failures=$((failures + 1)); fi
+    if admin_exists; then ok "Installation administrator exists"; else warn "No administrator yet: ./deploy/opspilot create-admin"; fi
+
+    step "Network exposure"
+    local published
+    published="$(docker port "$(compose ps -q db | head -n 1)" 2>/dev/null || true)"
+    if [[ -z "$published" ]]; then ok "PostgreSQL not published"; else fail "PostgreSQL published on $published"; failures=$((failures + 1)); fi
+    published="$(docker port "$(compose ps -q backend | head -n 1)" 2>/dev/null || true)"
+    if [[ -z "$published" ]]; then ok "Backend reachable only through the proxy"; else fail "Backend published on $published"; failures=$((failures + 1)); fi
+    local uid
+    uid="$(compose_q exec -T backend id -u | tr -d '[:space:]')"
+    if [[ "$uid" != "0" ]]; then ok "Backend runs as uid $uid (non-root)"; else fail "Backend runs as root"; failures=$((failures + 1)); fi
+    uid="$(compose_q exec -T frontend id -u | tr -d '[:space:]')"
+    if [[ "$uid" != "0" ]]; then ok "Frontend runs as uid $uid (non-root)"; else fail "Frontend runs as root"; failures=$((failures + 1)); fi
+    if compose_q exec -T backend sh -c 'f=/app/exports/.verify-$$ && touch "$f" && rm "$f"'; then ok "Export storage writable by the backend"; else fail "Export storage not writable"; failures=$((failures + 1)); fi
+
+    step "HTTPS through the proxy ($base)"
+    cacert=()
+    if [[ "$(env_get OPSPILOT_TLS)" == internal ]]; then
+        compose_q exec -T proxy cat /data/caddy/pki/authorities/local/root.crt >"$tmp/root.crt" 2>/dev/null && cacert=(--cacert "$tmp/root.crt")
+    fi
+    local code headers
+    code="$(curl -sS -o "$tmp/health" -w '%{http_code}' "${resolve[@]}" "${cacert[@]}" "$base/health" || true)"
+    if [[ "$code" == 200 ]] && grep -q '"status":"ok"' "$tmp/health"; then ok "/health 200 (certificate verified)"; else fail "/health returned $code"; failures=$((failures + 1)); fi
+    code="$(curl -sS -o "$tmp/db" -w '%{http_code}' "${resolve[@]}" "${cacert[@]}" "$base/health/database" || true)"
+    if [[ "$code" == 200 ]] && grep -q '"status":"ok"' "$tmp/db"; then ok "/health/database ok"; else fail "/health/database returned $code"; failures=$((failures + 1)); fi
+    if cat "$tmp/health" "$tmp/db" 2>/dev/null | grep -qiE 'postgresql\+|password|@db:'; then fail "Health responses expose connection details"; failures=$((failures + 1)); else ok "Health responses contain no connection details"; fi
+    headers="$(curl -sS -D - -o "$tmp/index" "${resolve[@]}" "${cacert[@]}" "$base/" || true)"
+    if grep -q '<div id="root">' "$tmp/index"; then ok "Web app served"; else fail "Web app not served"; failures=$((failures + 1)); fi
+    for header in strict-transport-security content-security-policy x-content-type-options x-frame-options referrer-policy; do
+        if grep -qi "^$header:" <<<"$headers"; then ok "Header $header"; else fail "Missing header $header"; failures=$((failures + 1)); fi
+    done
+    if grep -qi '^server:' <<<"$headers"; then warn "Server header present"; fi
+    code="$(curl -sS -o /dev/null -w '%{http_code}' "${resolve[@]}" "${cacert[@]}" "$base/api/v1/auth/me" || true)"
+    if [[ "$code" == 401 ]]; then ok "Protected API refuses anonymous requests (401)"; else fail "Protected API returned $code without credentials"; failures=$((failures + 1)); fi
+    code="$(curl -sS -o "$tmp/openapi" -w '%{content_type}' "${resolve[@]}" "${cacert[@]}" "$base/openapi.json" || true)"
+    if [[ "$code" != application/json* ]]; then ok "API schema not published through the proxy"; else fail "/openapi.json is reachable"; failures=$((failures + 1)); fi
+    local http_port
+    http_port="$(env_get HTTP_PORT 80)"
+    code="$(curl -sS -o /dev/null -w '%{http_code}' --noproxy '*' --resolve "$domain:$http_port:127.0.0.1" "http://$domain:$http_port/" || true)"
+    if [[ "$code" == 301 || "$code" == 308 ]]; then ok "HTTP redirects to HTTPS ($code)"; else warn "HTTP returned $code (expected a redirect)"; fi
+
+    if [[ -n "$login_email" ]]; then
+        step "Sign-in as $login_email"
+        local token
+        printf '{"email":"%s","password":"%s"}' "$(json_escape "$login_email")" "$(json_escape "$password")" >"$tmp/login.json"
+        unset password
+        code="$(curl -sS -o "$tmp/token" -w '%{http_code}' "${resolve[@]}" "${cacert[@]}" -H 'Content-Type: application/json' --data-binary "@$tmp/login.json" "$base/api/v1/auth/login" || true)"
+        rm -f "$tmp/login.json"
+        if [[ "$code" == 200 ]]; then
+            token="$(sed -E 's/.*"access_token":"([^"]+)".*/\1/' "$tmp/token")"
+            code="$(curl -sS -o /dev/null -w '%{http_code}' "${resolve[@]}" "${cacert[@]}" -H "Authorization: Bearer $token" "$base/api/v1/auth/me" || true)"
+            if [[ "$code" == 200 ]]; then ok "Signed in and read a protected route"; else fail "Protected route returned $code with a token"; failures=$((failures + 1)); fi
+        else
+            fail "Sign-in returned $code"; failures=$((failures + 1))
+        fi
+    fi
+
+    echo
+    if ((failures)); then die "$failures check(s) failed."; fi
+    ok "Deployment verified."
+}
+
+# --- uninstall -----------------------------------------------------------------------------------------------------------------
+
+cmd_uninstall() {
+    require_env
+    local delete_data=0 p
+    [[ "${1:-}" == "--delete-data" ]] && delete_data=1
+    p="$(project)"
+    if ((delete_data)); then
+        printf '%s\n' "${C_RED}${C_BOLD}PERMANENT DATA DELETION${C_RESET}"
+        printf '%s\n' "This deletes the Docker volumes of '$p':" \
+            "  ${p}_postgres_data  every user, role, connector, schema, query, answer, audit record and setting" \
+            "  ${p}_export_data    generated export files" \
+            "  ${p}_caddy_data     TLS certificates and keys" \
+            "It cannot be undone. Backups in $(backup_dir) and the .env file are NOT deleted."
+        confirm "" "DELETE $p"
+        if is_running db; then
+            info "Taking a final backup first."
+            cmd_backup || die "Final backup failed; nothing was deleted."
+        fi
+        step "Removing containers, images, networks and VOLUMES"
+        compose --profile tools down --volumes --rmi local --remove-orphans
+        info "Removed. Delete $ENV_FILE and $(backup_dir) yourself when you no longer need them (they hold secrets and data)."
+    else
+        confirm "This removes the containers, networks and images of '$p'. All data volumes are kept." "UNINSTALL"
+        step "Removing containers, images and networks (volumes kept)"
+        compose --profile tools down --rmi local --remove-orphans
+        info "Data kept in volumes ${p}_postgres_data, ${p}_export_data, ${p}_caddy_data."
+        info "Reinstall with './deploy/opspilot install' (reuses .env and the data)."
+    fi
+}
+
+usage() {
+    cat <<'EOF'
+OpsPilot AI installation management
+
+Usage: ./deploy/opspilot <command> [options]
+
+Installation
+  check                       Check prerequisites (Docker, Compose, ports, disk, memory)
+  init-env [--domain HOST] [--tls MODE] [--https-port N]
+                              Create .env with generated secrets (never overwrites; --force keeps a copy)
+  install  [same options]     check + init-env + build + migrate + start
+  create-admin                Create the first administrator (interactive, once per installation)
+  verify   [--login EMAIL]    Smoke-test the running deployment (optionally sign in)
+
+Operation
+  start | stop | restart [SERVICE...] | status | logs [SERVICE]
+  cli <command> [args]        Run an administration command (python -m app.cli ...) in the backend
+  migrate [--skip-backup]     Back up, then apply pending database migrations
+
+Data
+  backup [--verify] [--with-exports] [--with-env] [--prune]
+  verify-backup FILE          Checksum + full test restore into a temporary database
+  restore FILE [--yes]        Replace the data with a backup (previous database is kept, renamed)
+
+Releases
+  upgrade [--skip-backup]     Back up, build the code in this folder, migrate, restart
+  rollback [--yes]            Start the images that ran before the last upgrade
+
+Removal
+  uninstall [--delete-data]   Remove containers and images; volumes are kept unless --delete-data
+
+Documentation: docs/deployment/
+EOF
+}
+
+main() {
+    local command="${1:-help}"
+    shift || true
+    command -v docker >/dev/null 2>&1 || [[ "$command" == help || "$command" == check ]] || die "Docker is not installed."
+    case "$command" in
+        check) cmd_check ;;
+        init-env) cmd_init_env "$@" ;;
+        install) cmd_install "$@" ;;
+        start) cmd_start ;;
+        stop) cmd_stop ;;
+        restart) cmd_restart "$@" ;;
+        status) cmd_status ;;
+        logs) cmd_logs "$@" ;;
+        cli) cmd_cli "$@" ;;
+        create-admin) cmd_create_admin "$@" ;;
+        migrate) cmd_migrate "$@" ;;
+        backup) cmd_backup "$@" ;;
+        verify-backup) cmd_verify_backup "$@" ;;
+        restore) cmd_restore "$@" ;;
+        upgrade) cmd_upgrade "$@" ;;
+        rollback) cmd_rollback "$@" ;;
+        verify) cmd_verify "$@" ;;
+        uninstall) cmd_uninstall "$@" ;;
+        help | -h | --help) usage ;;
+        *) usage; exit 2 ;;
+    esac
+}
+
+main "$@"

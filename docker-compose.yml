@@ -1,4 +1,6 @@
-# OpsPilot AI: PostgreSQL + backend + frontend.
+# OpsPilot AI: PostgreSQL + backend + frontend, for development and evaluation.
+# For a production installation use docker-compose.prod.yml through
+# ./deploy/opspilot (see docs/deployment/INSTALLATION.md).
 #
 #   cp .env.example .env    # then set POSTGRES_PASSWORD (and SECRET_KEY for production)
 #   docker compose up --build
@@ -30,6 +32,8 @@ services:
   backend:
     build:
       context: ./backend
+      secrets:
+        - build_ca
     restart: unless-stopped
     environment:
       APP_NAME: ${APP_NAME:-OpsPilot AI}
@@ -47,6 +51,7 @@ services:
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-15}
       REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
       SESSION_ABSOLUTE_MAX_DAYS: ${SESSION_ABSOLUTE_MAX_DAYS:-30}
+      REFRESH_REUSE_GRACE_SECONDS: ${REFRESH_REUSE_GRACE_SECONDS:-20}
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-}
       AUTH_COOKIE_SAMESITE: ${AUTH_COOKIE_SAMESITE:-strict}
       AUTH_COOKIE_DOMAIN: ${AUTH_COOKIE_DOMAIN:-}
@@ -175,6 +180,8 @@ services:
       args:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
         VITE_API_TIMEOUT_MS: ${VITE_API_TIMEOUT_MS:-10000}
+      secrets:
+        - build_ca
     restart: unless-stopped
     depends_on:
       backend:
@@ -193,3 +200,8 @@ networks:
 volumes:
   postgres_data:
   export_data:
+
+secrets:
+  # Optional extra CA certificates for building behind a TLS-intercepting proxy (set BUILD_CA_FILE).
+  build_ca:
+    file: ${BUILD_CA_FILE:-./deploy/no-extra-ca.pem}
