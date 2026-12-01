@@ -17,7 +17,7 @@ from app.core.security import (
     hash_token,
 )
 from app.models.user import User
-from tests.conftest import make_settings
+from tests.conftest import make_production_settings, make_settings
 
 KEY = "k" * 64
 
@@ -121,15 +121,13 @@ def test_cookie_security_defaults() -> None:
     assert make_settings(app_env="development").cookie_secure is False
     assert make_settings(app_env="staging").cookie_secure is True
     assert make_settings(app_env="development", auth_cookie_secure=True).cookie_secure is True
-    production = make_settings(app_env="production", secret_key=KEY, database_url="postgresql://u:p@h/db")
+    production = make_production_settings(secret_key=KEY)
     assert production.cookie_secure is True
 
 
 def test_production_refuses_insecure_cookies() -> None:
     with pytest.raises(ValidationError, match="AUTH_COOKIE_SECURE"):
-        make_settings(
-            app_env="production", secret_key=KEY, database_url="postgresql://u:p@h/db", auth_cookie_secure=False
-        )
+        make_production_settings(secret_key=KEY, auth_cookie_secure=False)
 
 
 def test_reset_links_use_the_frontend_url() -> None:

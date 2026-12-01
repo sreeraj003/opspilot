@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import Environment, Settings
-from tests.conftest import make_settings
+from tests.conftest import make_production_settings, make_settings
 
 STRONG_SECRET = "x" * 40
 
@@ -108,14 +108,38 @@ def test_production_requires_secret_key_database_and_no_debug() -> None:
 
 
 def test_valid_production_configuration_loads() -> None:
-    settings = make_settings(
-        app_env="production",
-        secret_key=STRONG_SECRET,
-        database_url="postgresql://u:p@db:5432/app",
-        cors_origins="https://bi.acme.example",
-    )
+    settings = make_production_settings(secret_key=STRONG_SECRET)
 
     assert settings.is_production
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({"connector_encryption_key": None}, "CONNECTOR_ENCRYPTION_KEY must be set"),
+        ({"cors_origins": "http://bi.acme.example"}, "CORS_ORIGINS must contain https:// origins only"),
+        ({"cors_origins": ""}, "CORS_ORIGINS must list"),
+        ({"frontend_base_url": "http://bi.acme.example"}, "FRONTEND_BASE_URL must be an https:// URL"),
+        ({"secret_key": "change-me-" + "x" * 40}, "SECRET_KEY looks like a placeholder"),
+        ({"database_url": "postgresql://opspilot@db/opspilot"}, "must include a database password"),
+        ({"database_url": "postgresql://opspilot:short@db/opspilot"}, "database password must be a random value"),
+        ({"database_url": "postgresql://opspilotopspilotx:opspilotopspilotx@db/x"}, "database password must be"),
+        ({"database_url": "postgresql://u:changeme-changeme-123@db/x"}, "database password must be"),
+    ],
+)
+def test_production_refuses_unsafe_deployment_values(overrides: dict[str, object], expected: str) -> None:
+    with pytest.raises(ValidationError) as excinfo:
+        make_production_settings(**overrides)
+    message = str(excinfo.value)
+    assert expected in message
+    # Messages name settings, never their values.
+    assert "opspilot:short" not in message
+    assert "changeme-changeme-123" not in message
+
+
+def test_production_checks_do_not_apply_to_development() -> None:
+    settings = make_settings(app_env="development", database_url="postgresql://u:p@db/x")
+    assert not settings.is_production and settings.connector_encryption_key is None
 
 
 def test_secrets_are_masked_in_repr() -> None:

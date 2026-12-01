@@ -101,6 +101,23 @@ class InstallationSecretStore:
         await self._session.flush()
         return True
 
+    async def rotate(self) -> int:
+        """Re-encrypt every secret not yet under the primary key (Module 18 key rotation). Caller commits.
+
+        Raises ``CredentialDecryptionError`` when a value cannot be read with the configured keys: the
+        old key must still be listed in CONNECTOR_ENCRYPTION_PREVIOUS_KEYS, and nothing is changed.
+        """
+        cipher = require_cipher(self._cipher)
+        changed = 0
+        for row in (await self._session.execute(select(InstallationSecret).order_by(InstallationSecret.key))).scalars():
+            if not cipher.needs_rotation(row.ciphertext):
+                continue
+            plaintext = cipher.decrypt(row.ciphertext, connector_id=_aad_id(row.key), purpose=_PURPOSE)
+            row.ciphertext = cipher.encrypt(plaintext, connector_id=_aad_id(row.key), purpose=_PURPOSE)
+            changed += 1
+        await self._session.flush()
+        return changed
+
     async def clear(self, key: str) -> bool:
         row = await self._row(key)
         if row is None:

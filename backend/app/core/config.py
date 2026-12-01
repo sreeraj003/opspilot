@@ -556,6 +556,22 @@ class Settings(BaseSettings):
             problems.append("AUTH_COOKIE_SECURE must not be false (production requires HTTPS)")
         if self.openai_compatible_base_url and not self.openai_compatible_base_url.startswith("https://"):
             problems.append("OPENAI_COMPATIBLE_BASE_URL must be an https:// URL")
+        # Module 18: a production installation is reached over HTTPS, keeps credentials encrypted and never
+        # runs with placeholder or default secrets. Messages name the setting, never its value.
+        if self.secret_key is not None and _looks_like_placeholder(self.secret_key.get_secret_value()):
+            problems.append("SECRET_KEY looks like a placeholder; generate a random value")
+        if self.connector_encryption_key is None:
+            problems.append("CONNECTOR_ENCRYPTION_KEY must be set (it encrypts connector and AI credentials)")
+        if self.database_url is not None:
+            problem = _database_password_problem(self.database_url.get_secret_value())
+            if problem:
+                problems.append(problem)
+        if not self.cors_origins:
+            problems.append("CORS_ORIGINS must list the https:// address users open")
+        elif any(not origin.startswith("https://") for origin in self.cors_origins):
+            problems.append("CORS_ORIGINS must contain https:// origins only")
+        if self.frontend_base_url and not self.frontend_base_url.startswith("https://"):
+            problems.append("FRONTEND_BASE_URL must be an https:// URL")
         if problems:
             raise ValueError("Invalid production configuration: " + "; ".join(problems))
         return self
@@ -603,6 +619,41 @@ class Settings(BaseSettings):
                 and self.openai_compatible_base_url is not None
             )
         return self.nvidia_api_key is not None and self.nvidia_model is not None
+
+
+_PLACEHOLDER_MARKERS = ("changeme", "change-me", "change_me", "replace-me", "replace_me", "placeholder", "example")
+_DEFAULT_DATABASE_PASSWORDS = frozenset({"postgres", "opspilot", "password", "admin", "secret", "changeme", "root"})
+_MIN_PRODUCTION_DATABASE_PASSWORD_LENGTH = 16
+
+
+def _looks_like_placeholder(value: str) -> bool:
+    lowered = value.strip().lower()
+    return any(marker in lowered for marker in _PLACEHOLDER_MARKERS)
+
+
+def _database_password_problem(url: str) -> str | None:
+    """Production check of the password embedded in DATABASE_URL. The message never contains the password."""
+    from urllib.parse import unquote, urlsplit
+
+    try:
+        parts = urlsplit(url)
+        username = unquote(parts.username or "")
+        password = unquote(parts.password or "")
+    except ValueError:
+        return "DATABASE_URL could not be parsed"
+    if not password:
+        return "DATABASE_URL must include a database password"
+    if (
+        len(password) < _MIN_PRODUCTION_DATABASE_PASSWORD_LENGTH
+        or password.lower() in _DEFAULT_DATABASE_PASSWORDS
+        or password == username
+        or _looks_like_placeholder(password)
+    ):
+        return (
+            f"The database password must be a random value of at least {_MIN_PRODUCTION_DATABASE_PASSWORD_LENGTH} "
+            "characters (not a default, the user name or a placeholder)"
+        )
+    return None
 
 
 def _is_loopback_network(network: str) -> bool:

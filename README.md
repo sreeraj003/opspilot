@@ -122,7 +122,36 @@ Then edit `.env`:
 Invalid configuration stops the backend at startup with a message naming the setting. Error messages never
 echo the values themselves, because they may be secrets.
 
-## Running with Docker Compose
+## Production installation (Module 18)
+
+Each company installs its own, independent OpsPilot instance on a Linux server with Docker. Nothing is shared with any
+other installation or central service.
+
+```bash
+git clone https://github.com/sreeraj003/opspilot.git /opt/opspilot && cd /opt/opspilot
+./deploy/opspilot install --domain opspilot.company.com --tls admin@company.com   # generates secrets, builds, migrates, starts
+./deploy/opspilot create-admin                                                   # first administrator (once)
+./deploy/opspilot verify --login admin@company.com                               # smoke test
+```
+
+Production uses `docker-compose.prod.yml`: a Caddy reverse proxy (HTTPS, security headers) is the only published
+service; backend, frontend and PostgreSQL run non-published on internal networks with health checks, restart policies,
+resource limits and persistent volumes. Migrations run in a controlled step. Daily operation (`start`, `stop`,
+`restart`, `status`, `logs`, `backup`, `restore`, `upgrade`, `rollback`, `uninstall`) goes through `./deploy/opspilot`.
+
+| Guide | Contents |
+| --- | --- |
+| [docs/deployment/INSTALLATION.md](docs/deployment/INSTALLATION.md) | Requirements, prerequisite check, installation, administrator bootstrap, operation, uninstall |
+| [docs/deployment/PRODUCTION.md](docs/deployment/PRODUCTION.md) | Architecture, startup order, migrations, exposure, headers, limits, logging, verification |
+| [docs/deployment/ENVIRONMENT.md](docs/deployment/ENVIRONMENT.md) | Every variable of `.env.production.example` |
+| [docs/deployment/SECURITY.md](docs/deployment/SECURITY.md) | Hardening, secret handling, key and password rotation, recovery implications |
+| [docs/deployment/BACKUP_RESTORE.md](docs/deployment/BACKUP_RESTORE.md) | Backups, verification, restore, disaster recovery, retention |
+| [docs/deployment/UPGRADE.md](docs/deployment/UPGRADE.md) | Upgrade, failed migrations, rollback |
+| [docs/deployment/TROUBLESHOOTING.md](docs/deployment/TROUBLESHOOTING.md) | Production problems and fixes |
+
+The rest of this README describes the development setup (`docker-compose.yml`, `.env.example`).
+
+## Running with Docker Compose (development)
 
 ```bash
 cp .env.example .env            # set POSTGRES_PASSWORD
@@ -768,6 +797,9 @@ frontend/
     types/          API contract types
     utils/, styles/ (index.css, tokens.css)
 docker-compose.yml, docker-compose.dev.yml, docker-compose.test.yml, .env.example
+docker-compose.prod.yml, .env.production.example   production stack (Module 18)
+deploy/         opspilot (management script), Caddyfile, certs/, trust/
+docs/deployment/  production guides
 ```
 
 ## Troubleshooting
@@ -775,7 +807,7 @@ docker-compose.yml, docker-compose.dev.yml, docker-compose.test.yml, .env.exampl
 | Symptom | Fix |
 | --- | --- |
 | `required variable POSTGRES_PASSWORD is missing a value` | Create `.env` from `.env.example` and set `POSTGRES_PASSWORD`. |
-| Backend exits with `Invalid production configuration` | In production set `SECRET_KEY` (32+ chars) and `DATABASE_URL`, and set `APP_DEBUG=false`. |
+| Backend exits with `Invalid production configuration` | Production needs `SECRET_KEY`, `DATABASE_URL` with a strong password, `CONNECTOR_ENCRYPTION_KEY`, `https://` `CORS_ORIGINS` and `APP_DEBUG=false`. See docs/deployment/ENVIRONMENT.md. |
 | `/health/database` returns `not_configured` | `DATABASE_URL` is empty for a locally started backend. |
 | `/health/database` returns `unavailable` | PostgreSQL is not running or not reachable. Check `docker compose ps` and the password in `DATABASE_URL`. |
 | Changed `POSTGRES_PASSWORD` and the backend can no longer log in | PostgreSQL keeps the password from the first start. Change it inside the database, or run `docker compose down -v` to recreate it (deletes data). |
@@ -790,7 +822,7 @@ docker-compose.yml, docker-compose.dev.yml, docker-compose.test.yml, .env.exampl
 | Frontend shows **Unreachable** | The backend is down, `VITE_API_BASE_URL` is wrong, or the page origin is missing from `CORS_ORIGINS`. |
 | Changed `VITE_API_BASE_URL` has no effect in Docker | It is built into the bundle: run `docker compose up --build frontend`. |
 | Port 8000, 5173 or 5432 is busy | Set `BACKEND_PORT`, `FRONTEND_PORT` or `POSTGRES_PORT` in `.env` (update `CORS_ORIGINS` to match). |
-| `pip`/`npm` fail with certificate errors during `docker compose build` | A TLS-intercepting corporate proxy is in the way. Add its CA to the build environment; do not disable verification. |
+| `pip`/`npm` fail with certificate errors during `docker compose build` | A TLS-intercepting corporate proxy is in the way. Set `BUILD_CA_FILE=/path/to/proxy-ca.pem` in `.env` (passed to the build as a secret, never stored in images); do not disable verification. |
 
 ## Secrets
 

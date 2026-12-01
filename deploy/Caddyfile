@@ -1,0 +1,84 @@
+# OpsPilot AI reverse proxy (Module 18). The only service published to the network.
+#
+#   https://<OPSPILOT_DOMAIN>/api/*, /health, /health/*  ->  backend:8000
+#   https://<OPSPILOT_DOMAIN>/*                          ->  frontend:8080 (the web app)
+#
+# Everything is served from one origin, so the refresh-token cookie stays
+# SameSite=Strict and the browser needs no cross-origin access. The API
+# documentation (/docs, /redoc, /openapi.json) is not routed in production.
+#
+# Values come from .env (see docs/deployment/ENVIRONMENT.md):
+#   OPSPILOT_DOMAIN       host name users open, e.g. opspilot.company.com
+#   OPSPILOT_TLS          what follows "tls":
+#                           admin@company.com        public certificate from Let's Encrypt (ports 80/443 reachable)
+#                           internal                 certificate from Caddy's own local CA (internal networks)
+#                           /certs/cert.pem /certs/key.pem   your own certificate (put the files in deploy/certs/)
+#   PROXY_MAX_BODY_SIZE   largest request body, e.g. 10MB
+#   PROXY_HSTS            Strict-Transport-Security value
+
+{
+	# No admin API: configuration changes need a container restart.
+	admin off
+	servers {
+		timeouts {
+			read_header 15s
+			read_body 60s
+			write 330s
+			idle 2m
+		}
+	}
+}
+
+# Container health check (loopback only, plain HTTP, never published).
+http://:8081 {
+	bind 127.0.0.1
+	respond /healthz "ok" 200
+	respond 404
+}
+
+{$OPSPILOT_DOMAIN} {
+	tls {$OPSPILOT_TLS}
+
+	encode zstd gzip
+
+	request_body {
+		max_size {$PROXY_MAX_BODY_SIZE:10MB}
+	}
+
+	header {
+		Strict-Transport-Security "{$PROXY_HSTS:max-age=31536000}"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		-Server
+		-X-Powered-By
+		-Via
+	}
+
+	@backend path /api/* /health /health/*
+	handle @backend {
+		header {
+			Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+			# Responses carry user data: never cache them unless the API says otherwise.
+			?Cache-Control "no-store"
+		}
+		reverse_proxy backend:8000 {
+			# Caddy replaces any client-supplied X-Forwarded-For with the real client address.
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 320s
+			}
+		}
+	}
+
+	handle {
+		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		reverse_proxy frontend:8080
+	}
+
+	# No access log: the backend logs every API request without query strings,
+	# tokens or cookies. Caddy's own errors still go to the container log.
+}

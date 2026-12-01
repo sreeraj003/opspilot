@@ -9,7 +9,7 @@ from app.admin.audit.redaction import mask_sql_literals, redact_metadata
 from app.admin.ranges import DateRangeError, resolve_range
 from app.admin.settings.fields import SECTION_SPECS
 from app.admin.settings.overrides import StoredOverrides, build_effective_settings, validate_section
-from tests.conftest import make_settings
+from tests.conftest import make_production_settings, make_settings
 
 NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
 
@@ -102,8 +102,7 @@ def test_plain_http_base_urls_are_refused_in_production() -> None:
     spec = SECTION_SPECS["ai"].get("openai_compatible_base_url")
     assert spec is not None
     development = make_settings()
-    production = make_settings(app_env="production", secret_key="s" * 40,
-                               database_url="postgresql+psycopg://u:p@db/opspilot")
+    production = make_production_settings()
     assert spec.problem("http://localhost:11434/v1", development) is None
     assert spec.problem("http://localhost:11434/v1", production) is not None
     assert spec.problem("https://user:pw@host/v1", development) is not None

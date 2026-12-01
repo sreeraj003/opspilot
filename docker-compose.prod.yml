@@ -1,0 +1,241 @@
+# OpsPilot AI production stack (Module 18): one independent installation per company.
+#
+#   ./deploy/opspilot install        # first installation (checks, .env with generated secrets, build, migrate, start)
+#   ./deploy/opspilot start|stop|restart|status|logs
+#
+# or directly:
+#   docker compose -f docker-compose.prod.yml build
+#   docker compose -f docker-compose.prod.yml run --rm migrate
+#   docker compose -f docker-compose.prod.yml up -d
+#
+# Network layout (only the proxy is published):
+#
+#   internet ──▶ proxy :80/:443 ──edge_api──▶ backend :8000 ──data (internal)──▶ db :5432
+#                      └─────────edge_web──▶ frontend :8080      └──egress──▶ AI provider, company API
+#
+# All configuration comes from .env (created by the installer from .env.production.example).
+# Images contain no secrets. Volumes hold all persistent data and are never removed by these
+# commands; only "./deploy/opspilot uninstall --delete-data" deletes them, after confirmation.
+
+name: ${OPSPILOT_PROJECT_NAME:-opspilot-prod}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: ${LOG_MAX_SIZE:-20m}
+    max-file: "${LOG_MAX_FILES:-5}"
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+
+x-backend: &backend
+  image: ${OPSPILOT_PROJECT_NAME:-opspilot-prod}-backend:${OPSPILOT_IMAGE_TAG:-latest}
+  # Every application setting (see docs/deployment/ENVIRONMENT.md). Deployment-only values such as
+  # POSTGRES_PASSWORD are ignored by the application.
+  env_file: .env
+  environment:
+    APP_ENV: production
+    APP_DEBUG: "false"
+    DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-opspilot}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@db:5432/${POSTGRES_DB:-opspilot}
+    EXPORT_STORAGE_DIR: /app/exports
+    RUN_MIGRATIONS: "false"
+    # The backend is reachable only from the proxy (edge_api network), so the client address the
+    # proxy forwards is trusted. Rate limits and audit records then see real client addresses.
+    FORWARDED_ALLOW_IPS: "*"
+    # Never inherited from .env: the first administrator is created interactively.
+    OPSPILOT_ADMIN_PASSWORD: ""
+    OPSPILOT_NEW_PASSWORD: ""
+    TEST_DATABASE_URL: ""
+  read_only: true
+  tmpfs:
+    - /tmp:size=${BACKEND_TMP_SIZE:-512m},mode=1777
+  cap_drop:
+    - ALL
+  <<: *hardening
+  logging: *logging
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-opspilot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-opspilot}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --data-checksums"
+    command:
+      - postgres
+      - -c
+      - max_connections=${POSTGRES_MAX_CONNECTIONS:-100}
+      - -c
+      - shared_buffers=${POSTGRES_SHARED_BUFFERS:-256MB}
+      - -c
+      - log_min_duration_statement=${POSTGRES_LOG_MIN_DURATION_MS:-5000}
+      - -c
+      - log_statement=none
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - data
+    shm_size: ${POSTGRES_SHM_SIZE:-256m}
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\" -h 127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "${DB_CPUS:-2}"
+          memory: ${DB_MEMORY_LIMIT:-2g}
+    <<: *hardening
+    logging: *logging
+
+  # One-shot, controlled schema migration. Run before (re)starting the backend:
+  #   docker compose -f docker-compose.prod.yml run --rm migrate
+  # A failed migration rolls back completely (one transaction) and the backend refuses to start
+  # until the schema matches the release.
+  migrate:
+    <<: *backend
+    command: ["migrate"]
+    restart: "no"
+    # Uses the image built for the backend service.
+    pull_policy: never
+    profiles: ["tools"]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - data
+    volumes: []
+
+  backend:
+    <<: *backend
+    build:
+      context: ./backend
+      secrets:
+        - build_ca
+    command: ["serve"]
+    restart: unless-stopped
+    volumes:
+      # Module 16: generated export files, deleted automatically when they expire.
+      - export_data:/app/exports
+      # Optional internal CA certificates for the company API (CONNECTOR_CA_BUNDLE=/etc/opspilot/trust/<file>.pem).
+      - ./deploy/trust:/etc/opspilot/trust:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - data
+      - edge_api
+      - egress
+    stop_grace_period: 40s
+    deploy:
+      resources:
+        limits:
+          cpus: "${BACKEND_CPUS:-2}"
+          memory: ${BACKEND_MEMORY_LIMIT:-2g}
+        reservations:
+          memory: 256m
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Same origin as the page: the proxy routes /api to the backend. Public value, never a secret.
+        VITE_API_BASE_URL: /
+        VITE_API_TIMEOUT_MS: ${VITE_API_TIMEOUT_MS:-30000}
+      secrets:
+        - build_ca
+    image: ${OPSPILOT_PROJECT_NAME:-opspilot-prod}-frontend:${OPSPILOT_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    networks:
+      - edge_web
+    deploy:
+      resources:
+        limits:
+          cpus: "${FRONTEND_CPUS:-0.5}"
+          memory: ${FRONTEND_MEMORY_LIMIT:-128m}
+    <<: *hardening
+    logging: *logging
+
+  proxy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    environment:
+      OPSPILOT_DOMAIN: ${OPSPILOT_DOMAIN:?OPSPILOT_DOMAIN must be set in .env}
+      OPSPILOT_TLS: ${OPSPILOT_TLS:?OPSPILOT_TLS must be set in .env}
+      PROXY_MAX_BODY_SIZE: ${PROXY_MAX_BODY_SIZE:-10MB}
+      PROXY_HSTS: ${PROXY_HSTS:-max-age=31536000}
+    ports:
+      - "${PROXY_BIND_ADDRESS:-0.0.0.0}:${HTTP_PORT:-80}:80"
+      - "${PROXY_BIND_ADDRESS:-0.0.0.0}:${HTTPS_PORT:-443}:443"
+      - "${PROXY_BIND_ADDRESS:-0.0.0.0}:${HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/certs:/certs:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    networks:
+      - edge_api
+      - edge_web
+      - public
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "${PROXY_CPUS:-1}"
+          memory: ${PROXY_MEMORY_LIMIT:-256m}
+    <<: *hardening
+    logging: *logging
+
+networks:
+  # Database network: internal, no route outside Docker, never published.
+  data:
+    internal: true
+  # Proxy <-> backend only. Internal: the backend has no direct internet route through it.
+  edge_api:
+    internal: true
+  # Proxy <-> frontend only.
+  edge_web:
+    internal: true
+  # The proxy's published ports and certificate requests.
+  public:
+  # Outbound only, backend alone: the AI provider and the company API connector. Nothing else joins it.
+  egress:
+
+volumes:
+  postgres_data:
+  export_data:
+  caddy_data:
+  caddy_config:
+
+secrets:
+  # Optional extra CA certificates for building behind a TLS-intercepting proxy (BUILD_CA_FILE in .env).
+  build_ca:
+    file: ${BUILD_CA_FILE:-./deploy/no-extra-ca.pem}

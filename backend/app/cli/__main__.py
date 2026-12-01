@@ -4,6 +4,9 @@
     python -m app.cli reset-password    # recover access from the server's shell
     python -m app.cli sync-permissions  # restore built-in permissions / Administrator role
     python -m app.cli rotate-connector-keys  # re-encrypt connector credentials with the primary key
+    python -m app.cli check-config      # validate the configuration (no secrets printed)
+    python -m app.cli wait-for-database # wait until the application database accepts connections
+    python -m app.cli migration-status  # compare the database schema with this release
 
 Credentials come from an interactive prompt (input is hidden) or, with
 ``--no-input``, from environment variables:
@@ -22,6 +25,10 @@ import logging
 import os
 import sys
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.admin.audit.recorder import AdminAuditRecorder
+from app.admin.settings.secrets import InstallationSecretStore
 from app.authorization.system_catalog import ensure_system_rbac
 from app.connectors.security.credentials import CredentialCipher, CredentialDecryptionError, EncryptionNotConfiguredError
 from app.connectors.security.destinations import DestinationPolicy
@@ -29,6 +36,8 @@ from app.connectors.trusted import ExecutionApprovalAuthority
 from app.core.config import get_settings
 from app.core.emails import InvalidEmailError, normalize_email
 from app.database.session import Database
+from app.database.transaction import transaction
+from app.models.admin_audit import AdminAuditEventType
 from app.repositories.user_repository import UserRepository
 from app.services.bootstrap_service import (
     AdminCredentials,
@@ -137,6 +146,10 @@ async def _run(args: argparse.Namespace) -> int:
                 )
                 changed = await service.rotate_encryption_keys()
             print(f"Connector credentials re-encrypted with the primary key ({changed} connector(s) changed).")
+            # Module 18: the AI provider keys stored under Administration > Settings use the same key.
+            async with database.session() as session:
+                secrets_changed = await rotate_installation_secrets(session, CredentialCipher.from_settings(settings))
+            print(f"Stored AI provider keys re-encrypted with the primary key ({secrets_changed} changed).")
             print("Once every backend runs with the new key, remove the old key from CONNECTOR_ENCRYPTION_PREVIOUS_KEYS.")
         elif args.command == "sync-permissions":
             async with database.session() as session:
@@ -164,6 +177,18 @@ async def _run(args: argparse.Namespace) -> int:
         await database.dispose()
 
 
+async def rotate_installation_secrets(session: AsyncSession, cipher: CredentialCipher | None) -> int:
+    """Re-encrypt the Module 17 installation secrets in one transaction and audit the count (never values)."""
+    async with transaction(session):
+        changed = await InstallationSecretStore(session, cipher).rotate()
+        if changed:
+            await AdminAuditRecorder(session).record(
+                AdminAuditEventType.SECRETS_ROTATED, actor_user_id=None, resource_type="installation_secrets",
+                details={"values_reencrypted": changed, "source": "cli"},
+            )
+    return changed
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m app.cli", description="OpsPilot AI administration commands.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -185,16 +210,42 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands.add_parser(
         "rotate-connector-keys",
-        help="Re-encrypt every connector credential with CONNECTOR_ENCRYPTION_KEY (keys being retired go in "
-        "CONNECTOR_ENCRYPTION_PREVIOUS_KEYS).",
+        help="Re-encrypt every connector credential and stored AI provider key with CONNECTOR_ENCRYPTION_KEY "
+        "(keys being retired go in CONNECTOR_ENCRYPTION_PREVIOUS_KEYS).",
+    )
+    check = commands.add_parser("check-config", help="Validate the configuration and print a summary without secrets.")
+    check.add_argument("--quiet", action="store_true", help="Print only problems.")
+    wait = commands.add_parser("wait-for-database", help="Wait until the application database accepts connections.")
+    wait.add_argument("--timeout", type=float, default=60.0, help="Seconds to wait (default 60).")
+    commands.add_parser(
+        "migration-status",
+        help="Compare the database schema revision with this release (exit 0 current, 3 pending, 4 newer database).",
     )
     return parser
+
+
+_OPERATION_COMMANDS = frozenset({"check-config", "wait-for-database", "migration-status"})
+
+
+def _run_operation(args: argparse.Namespace) -> int:
+    from app.cli import operations
+
+    if args.command == "check-config":
+        return operations.check_config(quiet=args.quiet)
+    # Database commands load settings first so a configuration problem is reported clearly.
+    if operations.check_config(quiet=True) != EXIT_OK:
+        return EXIT_REFUSED
+    if args.command == "wait-for-database":
+        return operations.wait_for_database(args.timeout)
+    return int(operations.migration_status())
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     # Keep library logs quiet: this command prints its own outcome and never logs credentials.
     logging.basicConfig(level=logging.WARNING)
+    if args.command in _OPERATION_COMMANDS:
+        return _run_operation(args)
     if sys.platform == "win32":  # psycopg async needs a selector event loop on Windows
         return asyncio.run(_run(args), loop_factory=asyncio.SelectorEventLoop)
     return asyncio.run(_run(args))
