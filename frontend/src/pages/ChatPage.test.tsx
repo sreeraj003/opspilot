@@ -125,6 +125,7 @@ describe("ChatPage", () => {
   it("follows a reply's progress over the status stream", async () => {
     let finished = false;
     const fetchImpl = api({
+      "GET /api/v1/chat/sessions": () => jsonResponse(makeSessionPage([makeSession({ processing: !finished })])),
       [`GET /api/v1/chat/sessions/${SESSION_ID}/messages`]: () =>
         jsonResponse(makeMessagePage([makeUserMessage(), finished ? makeReply() : makeReply({ status: "processing", stage: "generating_sql", content: "", execution_id: null, answer_id: null, actions: { can_cancel: true, can_retry: false, can_regenerate_answer: false } })])),
       [`GET /api/v1/chat/messages/${REPLY_ID}/events`]: () =>
@@ -147,6 +148,8 @@ describe("ChatPage", () => {
     expect(await screen.findByText(/Checking the query against your permissions…/)).toBeInTheDocument();
     expect(screen.getByLabelText("Your question")).toBeDisabled();
     expect(await screen.findByText("Kerala has the highest revenue at 125,000.50.")).toBeInTheDocument();
+    // The conversation list is refreshed when the reply finishes, so its "Working" badge clears.
+    await waitFor(() => expect(screen.queryByText("Working")).not.toBeInTheDocument());
     const streamCalls = fetchImpl.mock.calls.filter(([url]) => String(url).includes("/events"));
     expect(String(streamCalls[0]![0])).toContain("after=0");
     expect((streamCalls[0]![1]?.headers as Record<string, string>).Accept).toBe("text/event-stream");

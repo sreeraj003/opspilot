@@ -186,6 +186,14 @@ export function useReplyProgress(sessionId: string | undefined, message: ChatMes
   const lastSequence = useRef(0);
   const messageId = message && isActive(message) ? message.id : undefined;
 
+  // When the reply finishes (or the view closes), refresh the conversation list so its "Working" badge clears.
+  useEffect(() => {
+    if (!messageId) return;
+    return () => {
+      void queryClient.invalidateQueries({ queryKey: chatKeys.sessions });
+    };
+  }, [messageId, queryClient]);
+
   useEffect(() => {
     if (!messageId || !sessionId) return;
     const controller = new AbortController();
