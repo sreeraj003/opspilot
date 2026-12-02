@@ -192,7 +192,12 @@ class MetricRequest(BaseModel):
     term_name: ShortText | None = None
     column: FieldReference | None = None
     aggregation: AggregationType
-    definition_source: Literal["business_term", "schema_column"]
+    # "inferred": an everyday business concept (for example "profit") with no registered term, worked out from
+    # registered columns. ``definition`` says how in plain words and is shown to the user with the answer;
+    # ``source_columns`` are the registered, permitted columns it is computed from.
+    definition_source: Literal["business_term", "schema_column", "inferred"]
+    definition: SentenceText | None = None
+    source_columns: list[FieldReference] = Field(default_factory=list, max_length=6)
 
 
 class DimensionRequest(BaseModel):

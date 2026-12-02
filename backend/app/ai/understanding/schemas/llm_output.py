@@ -10,7 +10,7 @@ permission engine decides access independently.
 """
 
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -33,6 +33,9 @@ from app.ai.understanding.schemas.intent import (
 # Identifiers as the model must write them; anything else is rejected before lookup.
 _TABLE = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,62}\.[A-Za-z_][A-Za-z0-9_]{0,62}$")]
 _COLUMN = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")]
+_QUALIFIED_COLUMN = Annotated[
+    str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,62}\.[A-Za-z_][A-Za-z0-9_]{0,62}\.[A-Za-z_][A-Za-z0-9_]{0,62}$")
+]
 
 _CONFIG = ConfigDict(extra="forbid", strict=True)
 
@@ -48,6 +51,10 @@ class LLMMetric(BaseModel):
     table: _TABLE | None = None
     column: _COLUMN | None = None
     aggregation: AggregationType | None = None
+    # An everyday concept with no term and no single column ("profit", "margin", "average basket"): the
+    # registered columns it is worked out from ("schema.table.column") and, in plain words, how.
+    derived_from: list[_QUALIFIED_COLUMN] = Field(default_factory=list, max_length=6)
+    definition: SentenceText | None = None
 
 
 class LLMDimension(BaseModel):
@@ -145,6 +152,18 @@ class LLMClarification(BaseModel):
     question: SentenceText | None = None
 
 
+GeneralMessageKind = Literal["greeting", "thanks", "farewell", "help", "data_overview", "off_topic", "other"]
+
+
+class LLMGeneralMessage(BaseModel):
+    """Set when the message is conversation (a greeting, thanks, "what can you do") rather than a data question."""
+
+    model_config = _CONFIG
+
+    kind: GeneralMessageKind
+    reply: SentenceText | None = None
+
+
 class LLMInterpretation(BaseModel):
     model_config = _CONFIG
 
@@ -166,3 +185,4 @@ class LLMInterpretation(BaseModel):
     assumptions: list[SentenceText] = Field(default_factory=list, max_length=10)
     business_context: ParagraphText | None = None
     clarification: LLMClarification | None = None
+    general_message: LLMGeneralMessage | None = None

@@ -597,6 +597,11 @@ class PreliminarySQLValidator:
                 result.issues.append(
                     SQLIssue("metric_missing", f"The metric '{metric.name}' must use {metric.column.qualified}.")
                 )
+            for source in metric.source_columns:
+                if source.qualified.lower() not in referenced:
+                    result.issues.append(
+                        SQLIssue("metric_missing", f"The metric '{metric.name}' must be computed from {source.qualified}.")
+                    )
         for dimension in intent.requested_dimensions:
             if dimension.column.qualified.lower() not in referenced:
                 result.issues.append(

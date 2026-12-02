@@ -89,7 +89,7 @@ def test_without_answer_permission_the_result_is_reported_without_an_answer(chat
     reply = chat.ask(session["id"], QUESTION, headers)
     assert reply["status"] == "completed" and reply["message_type"] == "execution_status", reply
     assert reply["answer_id"] is None and reply["execution_id"]
-    assert "3 rows" in reply["content"]
+    assert "3 records" in reply["content"]
     artifacts = chat.artifacts(reply["id"], headers)
     assert "business_answer" not in artifacts and "chart_data" not in artifacts
 
@@ -216,7 +216,7 @@ def test_unknown_outcome_is_never_retried(chat: Chat) -> None:
     reply = chat.ask(session["id"], QUESTION, headers)
     assert reply["status"] == "failed" and reply["failure_category"] == "execution_outcome_unknown", reply
     assert reply["actions"] == {"can_cancel": False, "can_retry": False, "can_regenerate_answer": False}
-    assert "may or may not have run" in reply["content"]
+    assert "can't be sure the lookup finished" in reply["content"]
     assert len(chat.sql_requests()) == 1
     chat.sweep()
     assert len(chat.sql_requests()) == 1  # the sweep never re-runs anything
@@ -245,7 +245,7 @@ def test_unusable_model_reply_is_not_reported_as_an_outage(chat: Chat) -> None:
                                              "finish_reason": "length"}]})
     reply = chat.ask(session["id"], QUESTION, headers)
     assert reply["status"] == "failed" and reply["failure_category"] == "provider_unavailable", reply
-    assert "reply could not be used" in reply["content"] and "not available right now" not in reply["content"]
+    assert "trouble putting that answer together" in reply["content"] and "not available right now" not in reply["content"]
     assert chat.sql_requests() == []
 
 
@@ -381,3 +381,34 @@ def test_artifacts_need_the_module_permission_now(chat: Chat) -> None:
     assert artifacts["sql_generation"]["view"] is None
     assert artifacts["query_execution"]["available"] is True
     assert uuid.UUID(artifacts["query_execution"]["reference_id"])
+
+
+# --- everyday language ------------------------------------------------------------------------------------------
+
+
+def test_a_greeting_gets_a_friendly_reply_and_nothing_is_queried(chat: Chat) -> None:
+    _, headers = chat.chatter()
+    session = chat.create(headers)
+    chat.script()
+    reply = chat.ask(session["id"], "hi", headers)
+
+    assert reply["status"] == "completed" and reply["message_type"] == "text", reply
+    assert reply["content"].startswith("Hello!") and reply["failure_category"] is None
+    assert chat.prompts() == [] and chat.sql_requests() == []
+    assert chat.artifacts(reply["id"], headers) == {}
+
+    thanks = chat.ask(session["id"], "thanks!", headers)
+    assert thanks["status"] == "completed" and thanks["content"].startswith("You're welcome")
+
+
+def test_a_worked_out_concept_is_explained_with_the_answer(chat: Chat) -> None:
+    _, headers = chat.chatter()
+    session = chat.create(headers)
+    interpretation = {**RANKING_INTERPRETATION, "metrics": [{
+        "concept": "revenue", "business_term": None, "table": None, "column": None, "aggregation": "sum",
+        "derived_from": ["sales.orders.total_amount"], "definition": "The total value of all orders"}]}
+    chat.happy_path(interpretation=interpretation)
+    reply = chat.ask(session["id"], "which regions bring in the most money", headers)
+
+    assert reply["status"] == "completed" and reply["message_type"] == "business_answer", reply
+    assert reply["content"].endswith("How I worked this out: Revenue is the total value of all orders.")

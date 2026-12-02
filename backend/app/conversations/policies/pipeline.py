@@ -44,11 +44,11 @@ STAGE_PERMISSIONS: dict[Stage, tuple[Permission, ...]] = {
 }
 
 STAGE_ACTIVITY: dict[Stage, str] = {
-    Stage.UNDERSTANDING: "interpret questions",
-    Stage.GENERATING_SQL: "generate queries",
-    Stage.VALIDATING_SQL: "validate queries",
-    Stage.EXECUTING_QUERY: "run queries",
-    Stage.GENERATING_ANSWER: "generate business answers",
+    Stage.UNDERSTANDING: "ask questions",
+    Stage.GENERATING_SQL: "look up data",
+    Stage.VALIDATING_SQL: "look up data",
+    Stage.EXECUTING_QUERY: "look up data",
+    Stage.GENERATING_ANSWER: "get written answers",
 }
 
 
@@ -75,32 +75,35 @@ class Failure(StrEnum):
 
 
 SAFE_MESSAGES: dict[Failure, str] = {
-    Failure.PERMISSION_DENIED: "You do not have permission to {activity}. Ask an administrator for access.",
-    Failure.INTENT_REJECTED: "The question could not be interpreted reliably. Try naming the measure, the period and "
-                             "any grouping explicitly.",
-    Failure.ACCESS_DENIED: "The question needs data you are not permitted to query.",
-    Failure.CLARIFICATION_UNRESOLVED: "The question is still unclear after the clarifications. Please ask it again "
-                                      "with the missing details.",
-    Failure.CLARIFICATION_EXPIRED: "The clarification question expired, so your reply was treated as a new question.",
-    Failure.SQL_GENERATION_FAILED: "A query for this question could not be generated. Try rephrasing the question.",
-    Failure.SQL_REJECTED: "The generated query did not pass the security checks, so nothing was run.",
-    Failure.APPROVAL_EXPIRED: "The query's approval expired before it was run, so nothing was run. Ask the question "
-                              "again to validate a new query.",
-    Failure.CONNECTOR_UNAVAILABLE: "The company data connection is not available. Ask an administrator.",
-    Failure.EXECUTION_FAILED: "The query did not return a result.",
-    Failure.EXECUTION_OUTCOME_UNKNOWN: "The company API did not confirm the result in time. The query may or may not "
-                                       "have run; it was not retried automatically.",
-    Failure.RESULT_UNAVAILABLE: "The result is no longer available to you.",
-    Failure.ANSWER_GENERATION_FAILED: "The query ran, but the answer could not be written. The result is kept; you "
-                                      "can generate the answer again without running the query again.",
-    Failure.SCHEMA_UNAVAILABLE: "The data source of this conversation is not available. Start a new conversation "
-                                "with an active data source.",
-    Failure.PROVIDER_UNAVAILABLE: "The AI service is not available right now. Try again in a moment.",
-    Failure.RATE_LIMITED: "Too many questions in a short time. Wait a minute and try again.",
-    Failure.INTERRUPTED: "Processing stopped before an answer was ready. Nothing will be re-run automatically; ask "
-                         "the question again if needed.",
-    Failure.CANCELLED: "Cancelled before the query was run.",
-    Failure.INTERNAL_ERROR: "Something went wrong while answering. Nothing was re-run; ask the question again.",
+    Failure.PERMISSION_DENIED: "You don't have permission to {activity} yet. Ask your administrator for access.",
+    Failure.INTENT_REJECTED: "I'm not sure I understood that. Could you put it another way? For example: \"What were "
+                             "total sales last month?\" or \"Who are our top 5 customers?\"",
+    Failure.ACCESS_DENIED: "Sorry, that needs information you don't have access to. If you need it, ask your "
+                           "administrator.",
+    Failure.CLARIFICATION_UNRESOLVED: "I still couldn't work out what you meant. Could you ask the whole question "
+                                      "again with a little more detail?",
+    Failure.CLARIFICATION_EXPIRED: "My earlier question expired, so I treated your reply as a new question.",
+    Failure.SQL_GENERATION_FAILED: "I couldn't find a way to answer that from the data. Could you try asking it a "
+                                   "different way?",
+    Failure.SQL_REJECTED: "I stopped before looking this up because it didn't pass the safety checks. Try asking it a "
+                          "different way.",
+    Failure.APPROVAL_EXPIRED: "This took too long, so I didn't look it up. Please ask again.",
+    Failure.CONNECTOR_UNAVAILABLE: "I can't reach the company data right now. Please try again later or let your "
+                                   "administrator know.",
+    Failure.EXECUTION_FAILED: "I couldn't get the data for this question. Please try again in a moment.",
+    Failure.EXECUTION_OUTCOME_UNKNOWN: "The company data didn't respond in time, so I can't be sure the lookup "
+                                       "finished. I haven't retried it automatically; ask again if you still need it.",
+    Failure.RESULT_UNAVAILABLE: "That result is no longer available to you.",
+    Failure.ANSWER_GENERATION_FAILED: "I found the data but couldn't write the answer. You can ask me to write it "
+                                      "again without looking the data up again.",
+    Failure.SCHEMA_UNAVAILABLE: "The data for this conversation isn't available any more. Start a new conversation "
+                                "to keep going.",
+    Failure.PROVIDER_UNAVAILABLE: "The AI service isn't available right now. Please try again in a moment.",
+    Failure.RATE_LIMITED: "That's a lot of questions in a short time. Wait a minute and try again.",
+    Failure.INTERRUPTED: "I stopped before the answer was ready. Nothing will be re-run automatically; ask again if "
+                         "you still need it.",
+    Failure.CANCELLED: "Cancelled before anything was looked up.",
+    Failure.INTERNAL_ERROR: "Something went wrong on my side. Please ask the question again.",
 }
 
 # Failures for which asking the same question again is safe (nothing reached the company API).

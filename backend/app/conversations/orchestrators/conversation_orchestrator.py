@@ -84,22 +84,29 @@ class _Stop(Exception):
 
 
 _PROVIDER_MESSAGES: dict[ProviderErrorCategory, str] = {
-    ProviderErrorCategory.MALFORMED_RESPONSE: "The AI model answered, but its reply could not be used. Try again; if it "
-                                              "keeps happening, ask an administrator to check the AI provider "
-                                              "settings.",
-    ProviderErrorCategory.INVALID_REQUEST: "The AI provider rejected the request. Ask an administrator to check the AI "
-                                           "provider settings.",
-    ProviderErrorCategory.CONFIGURATION: "The AI provider is not set up correctly. Ask an administrator to check the "
-                                         "AI provider settings.",
-    ProviderErrorCategory.AUTHENTICATION: "The AI provider rejected its credentials. Ask an administrator to check the "
-                                          "AI provider settings.",
-    ProviderErrorCategory.RATE_LIMITED: "The AI provider is rate limiting requests. Wait a minute and try again.",
+    ProviderErrorCategory.MALFORMED_RESPONSE: "I had trouble putting that answer together. Please try again; if it "
+                                              "keeps happening, ask your administrator to check the AI settings.",
+    ProviderErrorCategory.INVALID_REQUEST: "The AI service turned this request down. Ask your administrator to check "
+                                           "the AI settings.",
+    ProviderErrorCategory.CONFIGURATION: "The AI service isn't set up correctly yet. Ask your administrator to "
+                                         "check the AI settings.",
+    ProviderErrorCategory.AUTHENTICATION: "The AI service couldn't sign in. Ask your administrator to check the AI "
+                                          "settings.",
+    ProviderErrorCategory.RATE_LIMITED: "The AI service is busy right now. Wait a minute and try again.",
 }
 
 
 def _provider_stop(exc: ProviderError) -> "_Stop":
     """A provider failure, with a message that says what kind (not every failure is an outage)."""
     return _Stop(Failure.PROVIDER_UNAVAILABLE, _PROVIDER_MESSAGES.get(exc.category))
+
+
+class _Reply(Exception):
+    """Ends the turn with a plain reply to a message that is not a data question (nothing is queried)."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        super().__init__("reply")
 
 
 class _Clarify(Exception):
@@ -244,6 +251,10 @@ class ConversationOrchestrator:
             await self._pipeline(turn)
         except _Clarify as clarify:
             return await self._ask(turn, clarify)
+        except _Reply as reply:
+            return await self._finish(turn, status="completed", message_type="text", content=reply.text,
+                                      stage=Stage.COMPLETED, failure=None, audit_event="message_completed",
+                                      event_payload={"general_message": True})
         except _Stop as stop:
             return await self._fail(turn, stop)
         except Exception as exc:  # noqa: BLE001 - every outcome is recorded; nothing is retried automatically
@@ -279,6 +290,9 @@ class ConversationOrchestrator:
         intent = await self._understand(turn, source.id)
         turn.intent = intent
         turn.details["interpreted_question"] = intent.normalized_question
+        worked_out = _worked_out(intent)
+        if worked_out:
+            turn.details["worked_out"] = worked_out
 
         # 7. SQL generation (Module 10)
         generation_id = await self._generate(turn, intent, source.id)
@@ -319,8 +333,8 @@ class ConversationOrchestrator:
         combined = pending.original_question.rstrip(" ?.!") + " — " + " — ".join(answers)
         if len(combined) > MAX_QUESTION_CHARS:
             await self._close_clarification(pending.message, "completed", None, turn)
-            raise _Stop(Failure.INTENT_REJECTED, "The question and its clarifications are too long together. Ask "
-                                                 "the complete question again in one message.")
+            raise _Stop(Failure.INTENT_REJECTED, "That conversation got a bit long for me to follow. Could you ask "
+                                                 "the whole question again in one message?")
         await self._close_clarification(pending.message, "completed", None, turn)
         turn.pending = pending
         turn.question = combined
@@ -364,6 +378,8 @@ class ConversationOrchestrator:
         if response.intent is not None:
             await self._artifact(turn, "business_intent", response.intent_id,
                                  {"status": response.status, "intent_type": response.intent.intent_type.value})
+        if response.status == "conversation" and response.reply:
+            raise _Reply(response.reply)
         if response.status == "access_denied":
             raise _Stop(Failure.ACCESS_DENIED, response.explanation)
         if response.status == "rejected" or response.intent is None:
@@ -622,12 +638,14 @@ class ConversationOrchestrator:
         if turn.details.get("answer_id"):
             return await self._finish(
                 turn, status="completed", message_type="business_answer",
-                content=str(turn.details.pop("answer_text", "") or "The answer is ready."), stage=Stage.COMPLETED,
+                content=_with_notes(str(turn.details.pop("answer_text", "") or "The answer is ready."),
+                                   turn.details.get("worked_out")),
+                stage=Stage.COMPLETED,
                 failure=None, audit_event="message_completed" if not turn.details.get("regenerating_answer")
                 else "answer_regenerated", event_payload={"answer_id": turn.details["answer_id"]})
         rows = turn.details.get("row_count")
-        text = (f"The query returned {rows} {'row' if rows == 1 else 'rows'}. " if rows is not None else "") + \
-            "You do not have permission to generate business answers, so the result is shown without one."
+        text = (f"I found {rows} {'record' if rows == 1 else 'records'}. " if rows is not None else "") + \
+            "You don't have permission to get written answers, so here is the data on its own."
         return await self._finish(turn, status="completed", message_type="execution_status", content=text,
                                   stage=Stage.COMPLETED, failure=None, audit_event="message_completed",
                                   event_payload={})
@@ -688,6 +706,25 @@ class ConversationOrchestrator:
         except Exception:  # noqa: BLE001 - the sweep marks the message failed later
             logger.exception("Conversation failure could not be recorded", extra={"event": "chat.record_failed"})
             return TurnOutcome(turn.message_id, "processing", "text", failure.value)
+
+
+def _worked_out(intent: BusinessIntent) -> list[str]:
+    """Plain notes on everyday concepts with no business definition that were worked out from the data."""
+    notes = []
+    for m in intent.requested_metrics:
+        if m.definition_source == "inferred" and m.definition:
+            text = m.definition.strip().rstrip(".")
+            if text[:1].isupper() and text[1:2].islower():
+                text = text[:1].lower() + text[1:]
+            notes.append(f"{m.name[:1].upper()}{m.name[1:]} is {text}.")
+    return notes
+
+
+def _with_notes(answer: str, notes: Any) -> str:
+    """The answer, followed by how any worked-out concept was calculated, so the user can see the assumption."""
+    if not isinstance(notes, list) or not notes:
+        return answer
+    return answer.rstrip() + "\n\nHow I worked this out: " + " ".join(str(n) for n in notes)
 
 
 def cancellable(message: ChatMessage) -> bool:

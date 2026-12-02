@@ -160,6 +160,7 @@ class SQLGenerationContext:
 def _field_references(intent: BusinessIntent) -> list[FieldReference]:
     refs: list[FieldReference] = []
     refs += [m.column for m in intent.requested_metrics if m.column is not None]
+    refs += [c for m in intent.requested_metrics for c in m.source_columns]
     refs += [d.column for d in intent.requested_dimensions]
     refs += [a.column for a in intent.requested_attributes]
     refs += [f.field for f in intent.filters]
@@ -334,6 +335,11 @@ def _intent_section(intent: BusinessIntent) -> dict[str, Any]:
                 "business_term": m.term_name,
                 "column": _ref(m.column),
                 "aggregation": m.aggregation.value,
+                **(
+                    {"definition": m.definition, "computed_from": [c.qualified for c in m.source_columns]}
+                    if m.definition_source == "inferred"
+                    else {}
+                ),
             }
             for m in intent.requested_metrics
         ],

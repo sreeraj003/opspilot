@@ -88,9 +88,17 @@ function IntentDetails({ intent }: { intent: BusinessIntent }) {
               <li key={metric.name} className="flex flex-wrap items-center gap-2">
                 <span className="font-medium text-fg">{metric.name}</span>
                 <Badge tone="accent">{AGGREGATION_LABELS[metric.aggregation]}</Badge>
-                <Badge mono>{field(metric.column)}</Badge>
+                {metric.definition_source === "inferred" ? (
+                  <Badge mono>{(metric.source_columns ?? []).map(field).join(", ") || "—"}</Badge>
+                ) : (
+                  <Badge mono>{field(metric.column)}</Badge>
+                )}
                 <span className="text-xs text-fg-muted">
-                  {metric.definition_source === "business_term" ? `Business term: ${metric.term_name}` : "Schema column"}
+                  {metric.definition_source === "business_term"
+                    ? `Business term: ${metric.term_name}`
+                    : metric.definition_source === "inferred"
+                      ? `Worked out: ${metric.definition ?? ""}`
+                      : "Schema column"}
                 </span>
               </li>
             ))}
@@ -214,6 +222,7 @@ export function InterpretationResult({
       <Card title="Interpretation" actions={<StatusIndicator tone={status.tone} label={status.label} />}>
         <div className="space-y-4">
           <p className="text-sm text-fg-secondary">{result.explanation}</p>
+          {result.reply && <p className="whitespace-pre-wrap text-sm text-fg">{result.reply}</p>}
           <div className="flex flex-wrap gap-2">
             <StatusIndicator tone={validation.tone} label={validation.label} />
             <StatusIndicator tone={permission.tone} label={permission.label} />

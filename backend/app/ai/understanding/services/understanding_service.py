@@ -78,6 +78,7 @@ from app.ai.understanding.schemas.intent import (
     TablePermission,
 )
 from app.ai.understanding.schemas.llm_output import LLMInterpretation
+from app.ai.understanding.services import general_messages
 from app.ai.understanding.services.clarification import ClarificationEngine, ClarificationResult
 from app.ai.understanding.services.permission_view import PermissionView, authorize_references
 from app.ai.understanding.services.schema_context import SchemaContext
@@ -104,8 +105,8 @@ from app.repositories.schema_registry_repository import SchemaSourceRepository
 
 logger = logging.getLogger("app.ai.understanding")
 
-DENIED_REASON = "The question needs data you are not permitted to query."
-NO_ACCESS_REASON = "You have no data permissions for this schema. Ask an administrator for access."
+DENIED_REASON = "Sorry, that needs information you don't have access to. If you need it, ask your administrator."
+NO_ACCESS_REASON = "You don't have access to any of this data yet. Ask your administrator to give you access."
 # Interpretation is deterministic as far as the provider allows.
 UNDERSTANDING_TEMPERATURE = 0.0
 _AGGREGATING_INTENTS = {
@@ -170,7 +171,10 @@ class QuestionUnderstandingService:
         self._engine = engine
         self._timezone = timezone
         self._selector = selector or KeywordSchemaRelevanceSelector()
-        self._clarifier = ClarificationEngine()
+        # Default (friendly) mode works out everyday business wording from the schema; strict mode uses only
+        # registered business terms and columns.
+        self._infer = bool(getattr(settings, "ai_understand_infer_meanings", True))
+        self._clarifier = ClarificationEngine(infer_meanings=self._infer)
         self._clock = clock
 
     # =========================================================================================
@@ -256,6 +260,11 @@ class QuestionUnderstandingService:
         if not permissions.has_any_data_access:
             return self._denied(run, schema, permissions, NO_ACCESS_REASON, no_access=True)
 
+        # A greeting, thanks or "what can you do" on its own gets a natural reply without a model call.
+        kind = general_messages.detect(question) if run.conversation is None or not run.conversation.clarifications else None
+        if kind is not None:
+            return self._general(run, schema, permissions, kind)
+
         # 4. business terms. A follow-up also matches the wording of the earlier turns it refers to (for
         # relevance only: the restricted-term denial below looks at the user's current words).
         usable, restricted_terms = self._split_terms(await self._terminology.active_terms(schema.source_id), schema, permissions)
@@ -286,13 +295,19 @@ class QuestionUnderstandingService:
         run.prompt_chars = sum(len(m["content"]) for m in messages)
 
         # 6-7. ask, parse, validate (bounded corrections)
-        validator = InterpretationValidator(schema, permissions, usable, resolver)
+        validator = InterpretationValidator(schema, permissions, usable, resolver, infer_meanings=self._infer)
         outcome = await self._interpret(user, run, question, messages, validator)
         if outcome is None:
             return self._rejected(run, schema, permissions)
         output, validated = outcome
         if validated.restricted:
             return self._denied(run, schema, permissions, DENIED_REASON)
+
+        # Not a data question (the model says so and asked for no data): a natural reply instead of a failure.
+        if output.general_message is not None and not (
+            validated.metrics or validated.dimensions or validated.attributes or validated.filters
+        ):
+            return self._general(run, schema, permissions, output.general_message.kind, output.general_message.reply)
 
         # A concept the model could not map that names restricted data is a denial, not a clarification.
         if validated.unmapped_concepts and self._names_restricted_data(question, schema, permissions):
@@ -562,13 +577,37 @@ class QuestionUnderstandingService:
             latency_ms=_elapsed(run),
         )
 
+    def _general(
+        self, run: _Run, schema: SchemaContext, permissions: PermissionView, kind: str, model_reply: str | None = None
+    ) -> UnderstandingResponse:
+        """A reply to a message that is not a data question. No intent: nothing is queried."""
+        return UnderstandingResponse(
+            request_id=get_request_id(),
+            intent_id=run.intent_id,
+            status="conversation",
+            schema_source_id=schema.source_id,
+            schema_version=schema.schema_version,
+            intent=None,
+            clarification=ClarificationView(requires_clarification=False),
+            validation=ValidationView(
+                status="not_run" if run.attempts == 0 else ("corrected" if run.corrections else "passed"),
+                correction_attempts=run.corrections,
+            ),
+            permission=PermissionSummary(status="allowed"),
+            explanation="This message is not a data question, so nothing was looked up.",
+            reply=general_messages.reply(kind, schema, permissions, model_reply),
+            provider=run.provider,
+            model=run.model,
+            latency_ms=_elapsed(run),
+        )
+
     def _rejected(self, run: _Run, schema: SchemaContext, permissions: PermissionView) -> UnderstandingResponse:
         unsafe = any(i.code == "executable_content" for i in run.issues)
         explanation = (
-            "The interpretation contained content that is not allowed, so it was discarded. Rephrase the question in plain language."
+            "I couldn't use that request as it was worded. Could you ask it again in everyday words?"
             if unsafe
-            else "The question could not be interpreted reliably against the registered schema. Try naming the measure, "
-            "the period and any grouping explicitly."
+            else "I'm not sure I understood that. Could you put it another way? For example: \"What were total "
+            "sales last month?\" or \"Who are our top 5 customers?\""
         )
         return UnderstandingResponse(
             request_id=get_request_id(),

@@ -209,6 +209,7 @@ Module documents in `docs/` explain each feature's limits in detail.
 | `AI_UNDERSTAND_MAX_SCHEMA_TABLES` | `12` | Most permitted tables sent to the model for one question (larger schemas are narrowed by keyword relevance). |
 | `AI_UNDERSTAND_MAX_CORRECTIONS` | `1` | Extra model requests allowed to correct invalid output (0 to 3). |
 | `AI_UNDERSTAND_MAX_OUTPUT_TOKENS` | `1500` | Output token ceiling for one interpretation. |
+| `AI_UNDERSTAND_INFER_MEANINGS` | `true` | Work out everyday business wording (profit, best sellers, clients) from the schema when no business term defines it, and show the user how it was calculated. `false` is strict mode: only defined business terms are used. Also adjustable under Settings, AI provider. |
 
 ### SQL generation (Module 10)
 

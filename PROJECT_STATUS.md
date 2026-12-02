@@ -8,6 +8,16 @@ project owner's review. Built after the Module 19 release pass, on top of Module
 [RELEASE_NOTES.md](RELEASE_NOTES.md). Go-live checklist:
 [docs/deployment/PRODUCTION_READINESS.md](docs/deployment/PRODUCTION_READINESS.md).
 
+### Change 2026-12-02: everyday business language in chat
+
+Chat now understands everyday business wording without needing a business term for every word: concepts such as
+profit or average order value are worked out from the registered columns (validated and authorized like any field)
+and the answer says how ("How I worked this out: ..."). Greetings, thanks and "what data do you have" get a friendly
+reply instead of a failure, and every user-facing chat message is in plain business language. Registered terms still
+win. An administrator can switch to strict mode (Settings, AI provider, "Understand everyday business wording", or
+`AI_UNDERSTAND_INFER_MEANINGS=false`). Migration `0016` allows the `conversation` outcome in the understanding audit.
+See [docs/QUESTION_UNDERSTANDING.md](docs/QUESTION_UNDERSTANDING.md) section 5.
+
 ## Completed modules
 
 | Module | Scope | Status |

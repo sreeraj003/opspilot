@@ -129,7 +129,20 @@ def test_missing_definition_is_not_invented() -> None:
     result = clarify("Show performance", [REVENUE], intent_type="unknown", unmapped_concepts=["performance"])
     assert result.reason == ClarificationReason.MISSING_DEFINITION
     assert result.missing_information == (MissingInformation.METRIC_DEFINITION,)
-    assert "'performance' has no registered business definition" in (result.clarification_question or "")
+    question = result.clarification_question or ""
+    assert "I couldn't find anything for 'performance'" in question
+    # Plain business language: no jargon, no administrator.
+    for word in ("registered", "measure", "administrator", "business term", "schema", "column"):
+        assert word not in question.lower()
+
+
+def test_strict_mode_asks_which_figure_to_use() -> None:
+    schema = sales_schema()
+    parsed = LLMInterpretation.model_validate_json(as_json(intent_type="unknown", unmapped_concepts=["performance"]))
+    validated = InterpretationValidator(schema, sales_permissions(schema), [REVENUE], resolver()).validate("Show performance", parsed)
+    result = ClarificationEngine(infer_meanings=False).evaluate(parsed, validated, [], answered=())
+    assert result.reason == ClarificationReason.MISSING_DEFINITION
+    assert "isn't set up as a business measure yet" in (result.clarification_question or "")
 
 
 def test_comparison_without_period_and_ranking_without_metric() -> None:

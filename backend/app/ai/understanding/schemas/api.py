@@ -13,14 +13,14 @@ from app.ai.understanding.schemas.intent import (
     MissingInformation,
 )
 
-UnderstandingStatus = Literal["understood", "needs_clarification", "access_denied", "rejected"]
+UnderstandingStatus = Literal["understood", "needs_clarification", "conversation", "access_denied", "rejected"]
 ValidationStatus = Literal["passed", "corrected", "rejected", "not_run"]
 
 
 class UnderstandRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=MAX_QUESTION_CHARS)]
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUESTION_CHARS)]
     schema_source_id: uuid.UUID
     # Keys of clarifications already asked for this question; none of them is asked again.
     answered_clarifications: Annotated[
@@ -69,6 +69,8 @@ class UnderstandingResponse(BaseModel):
     validation: ValidationView
     permission: PermissionView
     explanation: str
+    # For status "conversation": the reply to a greeting, thanks or "what can you do" (never contains figures).
+    reply: str | None = None
     provider: str | None = None
     model: str | None = None
     latency_ms: int
