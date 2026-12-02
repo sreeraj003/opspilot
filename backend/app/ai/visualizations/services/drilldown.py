@@ -180,6 +180,7 @@ def _period(value: Any, granularity: TimeGranularity | None) -> tuple[TimeExpres
 def intent_tables(intent: BusinessIntent) -> list[str]:
     """The intent's candidate tables plus the tables its metrics, dimensions, filters and date column use."""
     refs = [m.column for m in intent.requested_metrics if m.column] + [d.column for d in intent.requested_dimensions]
+    refs += [c for m in intent.requested_metrics for c in m.source_columns]
     refs += [f.field for f in intent.filters] + [a.column for a in intent.requested_attributes]
     if intent.time.date_column is not None:
         refs.append(intent.time.date_column)

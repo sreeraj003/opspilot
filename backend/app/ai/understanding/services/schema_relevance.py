@@ -19,6 +19,12 @@ Scores per table (summed):
 * word of a column's description or business meaning: 1 each (at most 3)
 
 A schema with at most ``max_tables`` tables is sent whole (it is small).
+
+Everyday wording: question words are expanded with common business synonyms
+(``profit`` also looks for cost, price and amount columns; ``clients`` for
+customers), so a casual question still finds the tables that can answer it. When
+nothing matches at all (for example "how are we doing?"), the best-connected
+tables are sent so the model can still work out a sensible reading.
 """
 
 from collections.abc import Collection, Sequence
@@ -27,6 +33,66 @@ from typing import Protocol
 
 from app.ai.understanding.normalizers.text import tokens
 from app.ai.understanding.services.schema_context import SchemaContext, TableInfo
+
+# Everyday business words -> words that columns, tables and descriptions use for them.
+BUSINESS_SYNONYMS: dict[str, frozenset[str]] = {
+    k: frozenset(v.split()) for k, v in {
+        "profit": "cost price amount total revenue sales margin line",
+        "profits": "cost price amount total revenue sales margin line",
+        "margin": "cost price amount total revenue sales profit",
+        "earn": "revenue sales amount total price",
+        "earned": "revenue sales amount total price",
+        "make": "revenue sales amount total",
+        "made": "revenue sales amount total",
+        "money": "revenue sales amount total price",
+        "revenue": "sales amount total price order",
+        "rev": "revenue sales amount total",
+        "turnover": "revenue sales amount total",
+        "income": "revenue sales amount total",
+        "sales": "revenue amount total order orders",
+        "sold": "sales quantity order item product",
+        "sell": "sales quantity order item product",
+        "selling": "sales quantity order item product",
+        "sellers": "product products sales quantity",
+        "bestsellers": "product products sales quantity",
+        "spend": "amount total cost",
+        "spent": "amount total cost",
+        "cost": "price amount",
+        "costs": "cost price amount",
+        "expensive": "price cost",
+        "cheap": "price cost",
+        "discount": "discount pct price",
+        "discounts": "discount pct price",
+        "clients": "customer customers",
+        "client": "customer customers",
+        "buyers": "customer customers",
+        "accounts": "customer customers",
+        "staff": "rep reps sales employee",
+        "salespeople": "rep reps sales",
+        "salesperson": "rep reps sales",
+        "team": "rep reps employee",
+        "items": "item product products",
+        "skus": "product products item",
+        "basket": "order orders amount total",
+        "purchases": "order orders",
+        "transactions": "order orders",
+        "deals": "order orders",
+        "area": "region regions zone city",
+        "areas": "region regions zone city",
+        "territory": "region regions zone",
+        "location": "region city country",
+        "growth": "date",
+        "trend": "date",
+        "monthly": "date",
+    }.items()
+}
+
+
+def expand(question_tokens: set[str]) -> set[str]:
+    expanded = set(question_tokens)
+    for word in question_tokens:
+        expanded |= BUSINESS_SYNONYMS.get(word, frozenset())
+    return expanded
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,9 +122,21 @@ class SchemaRelevanceSelector(Protocol):
     ) -> RelevanceResult: ...
 
 
-def score_table(question_tokens: set[str], table: TableInfo, term_tables: Collection[str]) -> TableScore:
+def score_table(
+    question_tokens: set[str], table: TableInfo, term_tables: Collection[str], synonyms: Collection[str] = ()
+) -> TableScore:
+    """``synonyms``: words the question implies but does not use; they count, but less than the user's own words."""
     score = 0
     reasons: list[str] = []
+    implied = set(synonyms) - question_tokens
+    if implied:
+        if tokens(table.table_name) & implied:
+            score += 2
+            reasons.append("table name (everyday wording)")
+        implied_hits = [c.name for c in table.columns.values() if tokens(c.name) & implied][:4]
+        if implied_hits:
+            score += len(implied_hits)
+            reasons.append("column names (everyday wording): " + ", ".join(implied_hits))
     if tokens(table.table_name) & question_tokens:
         score += 6
         reasons.append("table name")
@@ -97,8 +175,9 @@ class KeywordSchemaRelevanceSelector:
         wanted = {c.lower() for c in candidates}
         term_keys = {t.lower() for t in term_tables}
         question_tokens = tokens(question)
+        implied = expand(question_tokens)
         scored = sorted(
-            (score_table(question_tokens, schema.tables[key], term_keys) for key in wanted if key in schema.tables),
+            (score_table(question_tokens, schema.tables[key], term_keys, implied) for key in wanted if key in schema.tables),
             key=lambda s: (-s.score, s.table.lower()),
         )
         positive = [s for s in scored if s.score > 0]
@@ -107,10 +186,15 @@ class KeywordSchemaRelevanceSelector:
             return RelevanceResult(tuple(ordered), tuple(positive), "all_tables", False)
 
         chosen: list[str] = []
-        for item in positive:
+        ranked = [s.table for s in positive]
+        if not ranked:
+            # Nothing named: the best-connected tables are the most useful general context.
+            degree = {key: len(schema.related_tables([schema.tables[key].qualified])) for key in wanted if key in schema.tables}
+            ranked = [schema.tables[k].qualified for k in sorted(degree, key=lambda k: (-degree[k], k))]
+        for item in ranked:
             if len(chosen) >= max_tables:
                 break
-            chosen.append(item.table)
+            chosen.append(item)
         # Keep join paths: add tables directly related to the chosen ones while there is room.
         for related in sorted(schema.related_tables(chosen)):
             if len(chosen) >= max_tables:

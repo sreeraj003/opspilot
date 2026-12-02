@@ -273,7 +273,32 @@ Rules enforced by the backend:
 At question time, terms are matched on whole words, singular and plural ("revenues" matches "Revenue"), and the
 longest phrase wins ("net sales" matches only *Net sales*, not the shared synonym "sales"). A term's registered
 aggregation overrides whatever the model chose, and the model may only use columns inside a term's definition.
-A concept that has no term and no clearly matching column is never mapped: the AI asks for a definition.
+Registered terms always win. When no term defines a concept, the model works out everyday business wording from
+the registered schema the way an analyst would (see "Everyday business language" below), and asks only when nothing
+in the data can answer it.
+
+### Everyday business language
+
+Users are managers: they write "how much did we make", "best sellers", "clients", "rev", with typos. By default
+(`AI_UNDERSTAND_INFER_MEANINGS=true`, also under **Settings → AI provider → Understand everyday business wording**):
+
+- a concept with no term is mapped to the column that reasonably means it, with a plain note in `assumptions`;
+- a concept calculated from several columns (profit, margin, average order value) becomes a metric with
+  `definition_source: "inferred"`, a plain-language `definition` and its `source_columns`. Every source column is
+  validated and authorized like any other field (unknown columns are corrected, restricted ones are a denial). SQL
+  generation receives the definition and must use every source column (`metric_missing` otherwise), and the chat
+  answer ends with "How I worked this out: Profit is ...", so the assumption is always visible;
+- only a concept nothing in the data can answer is `unmapped`, and the question asked back is plain ("I couldn't find
+  anything for 'X' in the data I can see ...") with no mention of terms, measures or administrators.
+
+Strict mode (`false`) keeps the earlier behaviour: only registered terms and columns, and anything else is asked back.
+
+### General messages
+
+Greetings, thanks, goodbyes, "what can you do" and "what data do you have" get a reply (status `conversation`, with
+`reply`) instead of a failure. Obvious ones are recognised without a model call; the model marks others with
+`general_message`. Replies are written by the backend, list only the data areas the user may query, and never
+contain figures (numbers only come from executed queries).
 
 Manage terms under **Administration → Business terms** (`/admin/business-terms`).
 
@@ -283,7 +308,8 @@ The backend decides whether to ask, using this priority order; only the first op
 
 1. **Ambiguous term** (`ambiguous_term:<phrase>`): a phrase matches several terms, unless the user named one
    exactly.
-2. **Missing definition** (`missing_definition:<concept>`): a concept has no registered definition.
+2. **Missing definition** (`missing_definition:<concept>`): a concept could not be connected to the data at all
+   (with inference on), or has no registered definition (strict mode).
 3. **Comparison without a period** (`comparison_period`): "compare revenue" with no periods, or a period without
    "compared with what".
 4. **Ranking without a measure** (`ranking_metric`): "top customers" with nothing to rank by.

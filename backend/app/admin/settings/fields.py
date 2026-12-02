@@ -225,6 +225,11 @@ AI = SectionSpec(
                   settings_attr="ai_request_timeout_seconds", minimum=1.0, env_ceiling=True, unit="seconds"),
         FieldSpec("max_retries", "Retries", "Retries after a temporary provider failure.", "integer",
                   settings_attr="ai_max_retries", minimum=0, env_ceiling=True),
+        FieldSpec("infer_meanings", "Understand everyday business wording",
+                  "On: the assistant works out words such as profit, best sellers or clients from your data when no "
+                  "business term defines them, and tells the user how it calculated them. Off (strict mode): only "
+                  "defined business terms are used, and anything else is asked back to the user.",
+                  "boolean", settings_attr="ai_understand_infer_meanings"),
     ),
 )
 

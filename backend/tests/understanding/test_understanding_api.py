@@ -257,7 +257,7 @@ def test_invalid_questions_are_refused_before_the_model(u: Understanding) -> Non
     headers = u.analyst()
     response = u.understand("SELECT salary FROM hr.payroll", headers)
     assert response.status_code == 422 and response.json()["error"]["code"] == "QUESTION_INVALID"
-    assert u.understand("hi", headers).status_code == 422
+    assert u.understand("   ", headers).status_code == 422
     assert u.understand("x" * 1001, headers).status_code == 422
     unknown = u.post("/ai/understand", {"question": "Revenue please", "schema_source_id": "00000000-0000-0000-0000-000000000000"}, headers=headers)
     assert unknown.status_code == 404
@@ -384,3 +384,54 @@ def test_unconfigured_provider(understanding_factory: Callable[..., Understandin
     headers = u.analyst()
     response = u.understand("How many orders did we receive?", headers)
     assert response.status_code == 503 and response.json()["error"]["code"] == "AI_PROVIDER_NOT_CONFIGURED"
+
+
+# --- everyday language and general messages -----------------------------------------------------------------
+
+
+def test_everyday_concept_is_worked_out_and_stated(u: Understanding) -> None:
+    headers = u.analyst()
+    u.model_says(intent_type="metric_lookup", metrics=[{
+        **metric("average order value", aggregation="average"),
+        "derived_from": ["sales.orders.total_amount", "sales.orders.id"],
+        "definition": "the total order value divided by the number of orders"}])
+    body = u.ok(u.understand("whats our avg basket size??", headers))
+
+    assert body["status"] == "understood" and not body["clarification"]["requires_clarification"]
+    [m] = body["intent"]["requested_metrics"]
+    assert m["definition_source"] == "inferred" and m["column"] is None and m["aggregation"] == "average"
+    assert m["source_columns"] == [{"table": "sales.orders", "column": "total_amount"},
+                                   {"table": "sales.orders", "column": "id"}]
+    assert any("total order value divided by the number of orders" in a for a in body["intent"]["assumptions"])
+    assert body["intent"]["candidate_columns"] == ["sales.orders.id", "sales.orders.total_amount"]
+    prompt = u.prompt()
+    assert "everyday business English" in prompt and "derived_from" in prompt
+
+
+def test_greetings_get_a_reply_without_a_model_call(u: Understanding) -> None:
+    headers = u.analyst()
+    body = u.ok(u.understand("hi", headers))
+    assert body["status"] == "conversation" and body["intent"] is None
+    assert body["reply"].startswith("Hello!") and "customer orders" in body["reply"]
+    assert "payroll" not in body["reply"].lower() and "salar" not in body["reply"].lower()
+    assert u.provider.requests == []
+    [event] = u.events()
+    assert event.status == "conversation" and event.validation_outcome == "not_run"
+
+
+def test_model_marked_general_messages_get_a_reply_without_figures(u: Understanding) -> None:
+    headers = u.analyst()
+    u.model_says(intent_type="unknown", general_message={"kind": "off_topic", "reply": "Revenue was 9 million!"})
+    body = u.ok(u.understand("can you book me a flight to Delhi", headers))
+    assert body["status"] == "conversation" and "outside what I can look up" in body["reply"]
+    assert "9 million" not in body["reply"]
+
+
+def test_strict_mode_asks_instead_of_working_out(understanding_factory: Callable[..., Understanding]) -> None:
+    u = understanding_factory(ai_understand_infer_meanings=False)
+    headers = u.analyst()
+    u.model_says(intent_type="metric_lookup", metrics=[{
+        **metric("average order value"), "derived_from": ["sales.orders.total_amount", "sales.orders.id"],
+        "definition": "the total order value divided by the number of orders"}])
+    body = u.ok(u.understand("whats our avg basket size", headers))
+    assert body["status"] == "needs_clarification" and body["clarification"]["reason"] == "missing_definition"

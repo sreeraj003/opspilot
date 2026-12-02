@@ -16,7 +16,7 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
-PROMPT_VERSION = "sql-generation-v2"
+PROMPT_VERSION = "sql-generation-v3"
 
 SYSTEM_PROMPT = """You are the SQL generation component of OpsPilot, a business intelligence assistant.
 You write one read-only SQL query for a business intent that the backend has already interpreted and validated.
@@ -34,7 +34,9 @@ Rules:
 4. Follow the "dialect" conventions exactly: identifier quoting, string literals, row limits, date literals, date
    truncation and date arithmetic. Never mix syntax from another database.
 5. Respect "business_terms": a term's definition, related columns, aggregation and calculation rule decide how a
-   metric is computed.
+   metric is computed. A metric with a "definition" and "computed_from" is an everyday business concept with no
+   registered term (for example profit): compute it per row from exactly those columns as the definition says,
+   then apply the metric's aggregation (for example the sum of quantity times price minus quantity times cost).
 6. Never use SELECT * or table.*. Select explicit columns and give computed columns a short alias.
 7. Never return an unrestricted result set: a query that returns detail rows or groups must have a row limit no
    larger than "limits.max_row_limit" (use the intent's limit when it has one). A single aggregate row needs none.

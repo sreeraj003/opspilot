@@ -32,6 +32,7 @@ export const INTENT_LABELS: Record<IntentType, string> = {
 export const STATUS: Record<UnderstandingStatus, { tone: StatusTone; label: string }> = {
   understood: { tone: "success", label: "Understood" },
   needs_clarification: { tone: "warning", label: "Needs clarification" },
+  conversation: { tone: "info", label: "General message" },
   access_denied: { tone: "danger", label: "Access denied" },
   rejected: { tone: "danger", label: "Rejected" },
 };

@@ -145,7 +145,7 @@ describe("ChatPage", () => {
       [`GET /api/v1/chat/messages/${REPLY_ID}`]: () => jsonResponse(makeReply()),
     });
     renderRoute(`/chat/${SESSION_ID}`, fetchImpl, chatter);
-    expect(await screen.findByText(/Checking the query against your permissions…/)).toBeInTheDocument();
+    expect(await screen.findByText(/Checking it.s safe and within your access…/)).toBeInTheDocument();
     expect(screen.getByLabelText("Your question")).toBeDisabled();
     expect(await screen.findByText("Kerala has the highest revenue at 125,000.50.")).toBeInTheDocument();
     // The conversation list is refreshed when the reply finishes, so its "Working" badge clears.
@@ -211,7 +211,7 @@ describe("ChatPage", () => {
       [`GET /api/v1/chat/sessions/${SESSION_ID}/messages`]: () => jsonResponse(makeMessagePage([makeUserMessage(), failed])),
     });
     renderRoute(`/chat/${SESSION_ID}`, fetchImpl, chatter);
-    expect(await screen.findByText("Outcome unknown")).toBeInTheDocument();
+    expect(await screen.findByText("Not sure it finished")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Ask again" })).not.toBeInTheDocument();
   });
 

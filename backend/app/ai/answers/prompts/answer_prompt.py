@@ -53,6 +53,9 @@ Rules:
 9. Cite the facts each finding relies on in fact_ids. Use only result column names in supporting_column and metric
    names from the question, the terms or the result columns in metric.
 10. Plain sentences only: no SQL, code, markup or Markdown.
+11. Write for a busy manager or executive: everyday business words, no technical terms (SQL, query, table,
+    column, row, null, schema, aggregation). Say "records", "entries" or "the data" instead. When "intent" says a
+    metric was "worked_out_as" something, use that wording when you name the metric.
 
 Reply with ONE JSON object and nothing else:
 {{"status": "answered" | "cannot_answer",
@@ -81,7 +84,9 @@ def build_payload(
     if intent is not None:
         intent_view = {
             "intent_type": intent.intent_type.value,
-            "metrics": [{"name": m.name, "aggregation": m.aggregation.value} for m in intent.requested_metrics],
+            "metrics": [{"name": m.name, "aggregation": m.aggregation.value,
+                         **({"worked_out_as": m.definition} if m.definition_source == "inferred" else {})}
+                        for m in intent.requested_metrics],
             "dimensions": [{"name": d.name, "time_granularity": d.time_granularity.value if d.time_granularity else None}
                            for d in intent.requested_dimensions],
             "time_range": intent.time.time_range.label if intent.time.time_range else None,

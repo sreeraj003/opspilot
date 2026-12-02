@@ -5,9 +5,12 @@ not, asks **one** focused question. Rules, in priority order:
 
 1. A phrase in the question matches several active business terms
    ("sales" -> Gross sales / Net sales): ask which one. Never pick one silently.
-2. A business concept has no registered definition and maps to no column
-   ("profit" with no "Profit" term): say it is not defined and ask what it
-   should be measured by. Never invent a definition.
+2. A business concept could not be connected to the data at all: say so in
+   plain words and ask the user to put it another way. (Everyday concepts the
+   model *could* work out from registered columns, such as "profit" from price
+   and cost columns, never reach this rule: they become inferred metrics with
+   their definition shown to the user.) In strict mode (inference switched off)
+   the question asks which existing measure to use instead.
 3. A comparison without a period to compare: ask which periods.
 4. A ranking without a measure: ask what to rank by.
 5. Nothing to measure or show at all, or the intent is unknown: ask what the
@@ -65,6 +68,9 @@ def _names(terms: Sequence[BusinessTerm]) -> str:
 
 
 class ClarificationEngine:
+    def __init__(self, *, infer_meanings: bool = True) -> None:
+        self.infer_meanings = infer_meanings
+
     def evaluate(
         self,
         output: LLMInterpretation,
@@ -117,15 +123,21 @@ class ClarificationEngine:
                 )
             )
 
-        # 2. Concepts with no registered definition and no column.
+        # 2. Concepts that could not be connected to the data.
         for concept in validated.unmapped_concepts:
+            question = (
+                f"I couldn't find anything for '{concept}' in the data I can see. Could you put it another way, "
+                "or tell me which figure you'd like instead?"
+                if self.infer_meanings
+                else f"'{concept}' isn't set up as a business measure yet. Which figure should I use instead, for "
+                "example revenue or number of orders?"
+            )
             items.append(
                 Clarification(
                     _key("missing_definition", concept),
                     ClarificationReason.MISSING_DEFINITION,
                     (MissingInformation.METRIC_DEFINITION,),
-                    f"'{concept}' has no registered business definition. Which registered measure should be used "
-                    "for it? (An administrator can define it under Business terms.)",
+                    question,
                 )
             )
 
@@ -169,7 +181,8 @@ class ClarificationEngine:
                     _key("unclear_metric"),
                     ClarificationReason.UNCLEAR_METRIC,
                     (MissingInformation.METRIC,),
-                    "What would you like to see? Name a measure (for example revenue or order count) or the records you need.",
+                    "Could you tell me a little more about what you'd like to see? For example a total, a top 10 list, or "
+                    "a trend over time.",
                 )
             )
 

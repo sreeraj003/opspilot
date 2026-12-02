@@ -96,7 +96,10 @@ export interface MetricRequest {
   term_name: string | null;
   column: FieldReference | null;
   aggregation: AggregationType;
-  definition_source: "business_term" | "schema_column";
+  definition_source: "business_term" | "schema_column" | "inferred";
+  /** For "inferred": how an everyday concept (for example profit) was worked out, in plain words. */
+  definition?: string | null;
+  source_columns?: FieldReference[];
 }
 
 export interface DimensionRequest {
@@ -184,7 +187,7 @@ export interface BusinessIntent {
   };
 }
 
-export type UnderstandingStatus = "understood" | "needs_clarification" | "access_denied" | "rejected";
+export type UnderstandingStatus = "understood" | "needs_clarification" | "conversation" | "access_denied" | "rejected";
 export type ValidationStatus = "passed" | "corrected" | "rejected" | "not_run";
 
 export interface UnderstandingResponse {
@@ -214,6 +217,8 @@ export interface UnderstandingResponse {
     reason: string | null;
   };
   explanation: string;
+  /** For status "conversation": the reply to a greeting, thanks or "what can you do". */
+  reply?: string | null;
   provider: string | null;
   model: string | null;
   latency_ms: number;

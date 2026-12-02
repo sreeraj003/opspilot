@@ -117,11 +117,15 @@ class InterpretationValidator:
         permissions: PermissionView,
         terms: Sequence[BusinessTerm],
         resolver: TimeResolver,
+        *,
+        infer_meanings: bool = True,
     ) -> None:
         self.schema = schema
         self.permissions = permissions
         self.terms = {t.name.lower(): t for t in terms}
         self.resolver = resolver
+        # Off ("strict mode"): only registered terms and columns are used; everyday concepts are not worked out.
+        self.infer_meanings = infer_meanings
 
     def validate(self, question: str, output: LLMInterpretation) -> ValidatedInterpretation:
         result = ValidatedInterpretation(interpretation=output)
@@ -209,6 +213,9 @@ class InterpretationValidator:
                     if self.schema.table(table) is not None and not self.permissions.table_allowed(table):
                         result.issues.append(Issue("restricted", "The question needs data you are not permitted to query.", location, False))
                         return
+        elif metric.derived_from and self.infer_meanings:
+            self._inferred_metric(result, location, metric)
+            return
         else:
             if metric.concept not in result.unmapped_concepts:
                 result.unmapped_concepts.append(metric.concept)
@@ -240,6 +247,33 @@ class InterpretationValidator:
                 definition_source="business_term" if term else "schema_column",
             )
         )
+
+    def _inferred_metric(self, result: ValidatedInterpretation, location: tuple[str, ...], metric: Any) -> None:
+        """An everyday concept worked out from registered columns. Every column is checked like any other field."""
+        if not metric.definition:
+            result.issues.append(
+                Issue("missing_definition", f"Metric '{metric.concept}' lists derived_from columns but no definition.", location)
+            )
+            return
+        sources: list[FieldReference] = []
+        for qualified in dict.fromkeys(metric.derived_from):
+            table_name, column_name = qualified.rsplit(".", 1)
+            ref = self._field(result, location, table_name, column_name)
+            if ref is None:
+                return  # unknown (correctable) or restricted (a denial)
+            sources.append(ref[0])
+        aggregation = metric.aggregation or AggregationType.SUM
+        result.metrics.append(
+            MetricRequest(
+                name=metric.concept,
+                column=None,
+                aggregation=aggregation,
+                definition_source="inferred",
+                definition=metric.definition,
+                source_columns=sources,
+            )
+        )
+        result.assumptions.append(f"Worked out {metric.concept} as {_lower_first(metric.definition).rstrip('.')}.")
 
     @staticmethod
     def _aggregation_fits(aggregation: AggregationType, column: ColumnInfo) -> bool:
@@ -383,6 +417,13 @@ class InterpretationValidator:
                 if wanted in (column.lower(), qualified.lower(), f"{table.split('.')[1]}.{column}".lower()):
                     return qualified
         return None
+
+
+def _lower_first(text: str) -> str:
+    text = text.strip()
+    if len(text) > 1 and text[0].isupper() and not text[1].isupper():
+        return text[0].lower() + text[1:]
+    return text
 
 
 def _filter_problem(operator: FilterOperator, value: Any, value_type: FilterValueType) -> str | None:

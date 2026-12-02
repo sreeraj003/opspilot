@@ -59,11 +59,12 @@ def test_alembic_ini_contains_no_database_url() -> None:
 def test_single_linear_history_starting_with_application_settings() -> None:
     script = ScriptDirectory.from_config(alembic_config("postgresql://unused@localhost/unused_test"))
 
-    assert script.get_heads() == ["0015"]
+    assert script.get_heads() == ["0016"]
     revisions = list(script.walk_revisions())
-    assert [r.revision for r in revisions] == ["0015", "0014", "0013", "0012", "0011", "0010", "0009", "0008", "0007", "0006", "0005", "0004", "0003", "0002", "0001"]
-    assert revisions[0].down_revision == "0014"
-    revisions = revisions[1:]
+    assert [r.revision for r in revisions] == ["0016", "0015", "0014", "0013", "0012", "0011", "0010", "0009", "0008", "0007", "0006", "0005", "0004", "0003", "0002", "0001"]
+    assert revisions[0].down_revision == "0015"
+    assert revisions[1].down_revision == "0014"
+    revisions = revisions[2:]
     assert revisions[0].down_revision == "0013"
     assert revisions[1].down_revision == "0012"
     assert revisions[2].down_revision == "0011"
@@ -99,6 +100,7 @@ def test_migration_files_follow_the_naming_scheme() -> None:
         "2026_12_01_0013_create_export_tables.py",
         "2026_12_01_0014_create_admin_audit_and_settings_tables.py",
         "2026_12_01_0015_create_conversation_tables.py",
+        "2026_12_02_0016_allow_conversational_understanding.py",
     ]
 
 
@@ -144,7 +146,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
             *QUERY_EXECUTION_TABLES, *ANSWER_TABLES, *VISUALIZATION_TABLES, *EXPORT_TABLES, *ADMIN_TABLES,
             *CHAT_TABLES,
         }
-        assert _current_revision(engine) == "0015"
+        assert _current_revision(engine) == "0016"
         _assert_application_settings_structure(engine)
         _assert_auth_structure(engine)
         _assert_rbac_structure_and_seed(engine)
@@ -160,6 +162,10 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
         _assert_export_structure(engine)
         _assert_admin_structure(engine)
         _assert_chat_structure(engine)
+
+        # 0016 only widens the understanding outcome check; its downgrade restores the earlier list.
+        command.downgrade(config, "0015")
+        assert _current_revision(engine) == "0015"
 
         # 0015 (Module 14) removes the conversation tables, their triggers and the ai.chat.use permission.
         command.downgrade(config, "0014")
@@ -323,7 +329,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
         assert _current_revision(engine) is None
 
         command.upgrade(config, "head")
-        assert _current_revision(engine) == "0015"
+        assert _current_revision(engine) == "0016"
         _assert_application_settings_structure(engine)
         _assert_auth_structure(engine)
         _assert_rbac_structure_and_seed(engine)

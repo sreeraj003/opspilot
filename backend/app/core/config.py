@@ -204,6 +204,10 @@ class Settings(BaseSettings):
     ai_understand_max_corrections: int = Field(default=1, ge=0, le=3)
     # Output token ceiling for one interpretation (still capped by AI_MAX_OUTPUT_TOKENS).
     ai_understand_max_output_tokens: int = Field(default=1500, ge=256, le=32768)
+    # Work out everyday business wording ("profit", "best sellers", "clients") from the registered schema when no
+    # business term defines it, and say how it was worked out. False ("strict mode"): only registered business
+    # terms and columns are used, and anything else is asked back to the user.
+    ai_understand_infer_meanings: bool = True
 
     # --- SQL generation (Module 10). See ARCHITECTURE.md section 11. --------------------------
     # SQL generation requests (generate + regenerate) each user may make per minute.

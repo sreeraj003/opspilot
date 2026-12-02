@@ -323,7 +323,7 @@ def test_audit_holds_no_prompts_rows_or_secrets(answers: Answers) -> None:
     for leaked in ("Kerala", "125000", "business data explanation", "sk_live", "SELECT"):
         assert leaked not in events
     record = answers.answer_records()[0]
-    assert record.request_id and record.prompt_version == "answer-generation-v1"
+    assert record.request_id and record.prompt_version == "answer-generation-v2"
 
 
 def test_sql_visibility_follows_the_data_permission(answers: Answers) -> None:

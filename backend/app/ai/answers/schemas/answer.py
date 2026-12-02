@@ -33,7 +33,7 @@ SafeTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1
 SafeText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000),
                      AfterValidator(ensure_safe_text)]
 
-PROMPT_VERSION = "answer-generation-v1"
+PROMPT_VERSION = "answer-generation-v2"
 
 
 class AnswerStatus(StrEnum):

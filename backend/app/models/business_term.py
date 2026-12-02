@@ -29,7 +29,7 @@ TERM_GUIDANCE_MAX_LENGTH = 1000
 TERM_KINDS = ("metric", "dimension", "attribute")
 TERM_AGGREGATIONS = ("sum", "count", "count_distinct", "average", "min", "max", "none")
 
-UNDERSTANDING_STATUSES = ("understood", "needs_clarification", "access_denied", "rejected", "failed")
+UNDERSTANDING_STATUSES = ("understood", "needs_clarification", "conversation", "access_denied", "rejected", "failed")
 VALIDATION_OUTCOMES = ("passed", "corrected", "rejected", "not_run")
 
 
