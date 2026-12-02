@@ -143,7 +143,12 @@ def test_unknown_table_column_and_term_are_reported() -> None:
         attributes=[{"table": "sales.invoices", "column": "id"}, {"table": "sales.orders", "column": "margin"}],
     )
     result = validator().validate("profit", output)
-    assert {i.code for i in result.issues} == {"unknown_business_term", "unknown_table", "unknown_column"}
+    # An unregistered term name is dropped (the concept is understood from the data instead); strict mode reports it.
+    assert {i.code for i in result.issues} == {"unknown_table", "unknown_column"}
+    assert result.unmapped_concepts == ["profit"]
+    strict = InterpretationValidator(sales_schema(), sales_permissions(), [], resolver(), infer_meanings=False)
+    assert {i.code for i in strict.validate("profit", output).issues} == {"unknown_business_term", "unknown_table",
+                                                                           "unknown_column"}
     assert all(i.correctable for i in result.issues)
 
 

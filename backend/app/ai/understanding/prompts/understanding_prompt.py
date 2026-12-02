@@ -29,7 +29,7 @@ from app.ai.understanding.services.permission_view import PermissionView
 from app.ai.understanding.services.schema_context import SchemaContext
 from app.models.business_term import BusinessTerm
 
-PROMPT_VERSION = "understanding-v2"
+PROMPT_VERSION = "understanding-v3"
 
 
 def _values(enum: Any) -> str:
@@ -46,7 +46,9 @@ Rules:
 3. The people asking are managers and executives. They use everyday business English: casual wording, synonyms,
    abbreviations and spelling mistakes ("rev", "best sellers", "how r we doing", "custmers"). Work out what they
    mean from the column names, descriptions, relationships and business terms, the way a capable analyst would.
-4. Business terms win: when a provided business term matches the concept, use it.
+4. Business terms win: when an entry of "context.business_terms" matches the concept, use it. "business_term"
+   must be exactly the name of an entry in "context.business_terms", or null. The "glossary" only explains words:
+   never put a glossary term in "business_term"; use its meaning to choose the right columns instead.
 5. Otherwise map the concept to the provided column that reasonably means it ("sales" -> an amount or total
    column, "clients" -> customers, "staff" -> sales reps). Add a short plain-language note to "assumptions" when
    the mapping is not obvious from the column name.

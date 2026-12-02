@@ -39,10 +39,33 @@ _QUALIFIED_COLUMN = Annotated[
 
 _CONFIG = ConfigDict(extra="forbid", strict=True)
 
+
+class _LLMModel(BaseModel):
+    """Tolerates two harmless habits of real models: ``null`` for an empty list and ``""`` for "no value".
+
+    Only these two spellings of "nothing" are normalised; every value that is present is still validated strictly.
+    """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _empty_values(cls, data: object) -> object:
+        if not isinstance(data, dict):
+            return data
+        cleaned = dict(data)
+        for name, info in cls.model_fields.items():
+            if name not in cleaned:
+                continue
+            value = cleaned[name]
+            if value is None and info.default_factory is list:
+                cleaned[name] = []
+            elif isinstance(value, str) and not value.strip() and info.default is None and not info.is_required():
+                cleaned[name] = None
+        return cleaned
+
 MAX_OUTPUT_CHARS = 24_000
 
 
-class LLMMetric(BaseModel):
+class LLMMetric(_LLMModel):
     model_config = _CONFIG
 
     concept: ShortText
@@ -57,7 +80,7 @@ class LLMMetric(BaseModel):
     definition: SentenceText | None = None
 
 
-class LLMDimension(BaseModel):
+class LLMDimension(_LLMModel):
     model_config = _CONFIG
 
     concept: ShortText
@@ -67,14 +90,14 @@ class LLMDimension(BaseModel):
     time_granularity: TimeGranularity | None = None
 
 
-class LLMAttribute(BaseModel):
+class LLMAttribute(_LLMModel):
     model_config = _CONFIG
 
     table: _TABLE
     column: _COLUMN
 
 
-class LLMFilter(BaseModel):
+class LLMFilter(_LLMModel):
     model_config = _CONFIG
 
     table: _TABLE
@@ -84,7 +107,7 @@ class LLMFilter(BaseModel):
     value_type: FilterValueType
 
 
-class LLMTime(BaseModel):
+class LLMTime(_LLMModel):
     """The time expression the model found. The backend computes the dates."""
 
     model_config = _CONFIG
@@ -136,7 +159,7 @@ class LLMTime(BaseModel):
         return self
 
 
-class LLMSort(BaseModel):
+class LLMSort(_LLMModel):
     model_config = _CONFIG
 
     # A metric concept from "metrics", or a column name from the provided schema.
@@ -144,7 +167,7 @@ class LLMSort(BaseModel):
     direction: SortDirection
 
 
-class LLMClarification(BaseModel):
+class LLMClarification(_LLMModel):
     model_config = _CONFIG
 
     needed: bool
@@ -155,7 +178,7 @@ class LLMClarification(BaseModel):
 GeneralMessageKind = Literal["greeting", "thanks", "farewell", "help", "data_overview", "off_topic", "other"]
 
 
-class LLMGeneralMessage(BaseModel):
+class LLMGeneralMessage(_LLMModel):
     """Set when the message is conversation (a greeting, thanks, "what can you do") rather than a data question."""
 
     model_config = _CONFIG
@@ -164,7 +187,7 @@ class LLMGeneralMessage(BaseModel):
     reply: SentenceText | None = None
 
 
-class LLMInterpretation(BaseModel):
+class LLMInterpretation(_LLMModel):
     model_config = _CONFIG
 
     intent_type: IntentType

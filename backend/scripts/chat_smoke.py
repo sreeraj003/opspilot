@@ -29,6 +29,11 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+if sys.platform == "win32":  # async psycopg cannot use Windows' default Proactor event loop
+    import asyncio
+
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())  # type: ignore[attr-defined]
+
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
