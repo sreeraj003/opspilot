@@ -1,3 +1,4 @@
+import { useQueries } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -13,6 +14,10 @@ import { ActiveBadge, Card, Checkbox, SystemTag } from "@/features/rbac/componen
 import { INPUT_CLASSES, SELECT_CLASSES } from "@/features/rbac/fieldClasses";
 import { formatEventType } from "@/utils/format";
 import { KEY_PATTERN, slugify } from "@/features/rbac/keys";
+import { clearTables, schemaCovers, selectAllTables } from "@/features/rbac/schemaPicker";
+import { schemaKeys, useSchemaList, useSchemaOutline } from "@/features/schemas/hooks";
+import { useApiClient } from "@/hooks/useApiClient";
+import { getOutline } from "@/services/schemaService";
 import { useCreatePermission, usePermission, useUpdatePermission, useValidatePolicy } from "@/features/rbac/hooks";
 import {
   DATA_RESOURCE_TYPE,
@@ -31,24 +36,52 @@ import { errorMessage } from "@/utils/errors";
 import { formatDateTime } from "@/utils/format";
 
 const RESOURCE_PATTERN = /^[a-z][a-z0-9_]*$/;
-const COMMON_RESOURCES = [
-  { value: DATA_RESOURCE_TYPE, label: "Database data (tables, columns, rows)" },
+const OTHER_RESOURCES = [
+  { value: DATA_RESOURCE_TYPE, label: "Database data (enter table names)" },
   { value: "reports", label: "Reports" },
   { value: "dashboards", label: "Dashboards" },
 ];
+/** Resource choices that name an imported schema; the permission's resource type is then database_data. */
+const SCHEMA_CHOICE = "schema:";
+const CUSTOM_CHOICE = "custom";
+const SCHEMA_LIST = { offset: 0, limit: 100, status: "active", sort: "name", order: "asc" } as const;
+
+function schemaIdOf(choice: string): string | null {
+  return choice.startsWith(SCHEMA_CHOICE) ? choice.slice(SCHEMA_CHOICE.length) : null;
+}
 
 interface Details {
   name: string;
   key: string;
   description: string;
   resourceType: string;
+  /** What the Resource menu shows: an imported schema, a listed resource type, custom, or nothing yet. Not saved. */
+  resourceChoice: string;
   action: string;
   expiresOn: string;
   isActive: boolean;
 }
 
-function emptyDetails(): Details {
-  return { name: "", key: "", description: "", resourceType: DATA_RESOURCE_TYPE, action: "view", expiresOn: "", isActive: true };
+function emptyDetails(canReadSchemas: boolean): Details {
+  return {
+    name: "",
+    key: "",
+    description: "",
+    resourceType: canReadSchemas ? "" : DATA_RESOURCE_TYPE,
+    resourceChoice: canReadSchemas ? "" : DATA_RESOURCE_TYPE,
+    action: "view",
+    expiresOn: "",
+    isActive: true,
+  };
+}
+
+function choiceFor(resourceType: string): string {
+  return OTHER_RESOURCES.some((r) => r.value === resourceType) ? resourceType : CUSTOM_CHOICE;
+}
+
+/** Tables an existing data policy names, used to find the imported schema it was built from. */
+function policyTables(draft: PolicyDraft): string[] {
+  return draft.effect === "allow" ? draft.tables : draft.deniedTables;
 }
 
 function detailsFrom(permission: PermissionDetail): Details {
@@ -57,6 +90,7 @@ function detailsFrom(permission: PermissionDetail): Details {
     key: permission.key,
     description: permission.description ?? "",
     resourceType: permission.resource_type,
+    resourceChoice: choiceFor(permission.resource_type),
     action: permission.action,
     expiresOn: permission.expires_at ? permission.expires_at.slice(0, 10) : "",
     isActive: permission.is_active,
@@ -67,7 +101,8 @@ function detailIssues(details: Details, isNew: boolean): DraftIssue[] {
   const issues: DraftIssue[] = [];
   if (!details.name.trim()) issues.push({ path: "Name", message: "Enter a name." });
   if (isNew && !KEY_PATTERN.test(details.key)) issues.push({ path: "Key", message: "Use lowercase words separated by dots, such as sales.karnataka.view." });
-  if (!RESOURCE_PATTERN.test(details.resourceType)) issues.push({ path: "Resource", message: "Use lowercase letters, digits and underscores." });
+  if (!details.resourceChoice) issues.push({ path: "Resource", message: "Choose a resource." });
+  else if (!RESOURCE_PATTERN.test(details.resourceType)) issues.push({ path: "Resource", message: "Use lowercase letters, digits and underscores." });
   else if (details.resourceType === "system") issues.push({ path: "Resource", message: "'system' is reserved for built-in permissions." });
   if (!KEY_PATTERN.test(details.action)) issues.push({ path: "Action", message: "Use a lowercase action such as view." });
   return issues;
@@ -114,8 +149,10 @@ function ReadOnlyPermission({ permission }: { permission: PermissionDetail }) {
 
 export function PermissionEditor({ existing }: { existing?: PermissionDetail }) {
   const navigate = useNavigate();
+  const client = useApiClient();
   const isNew = !existing;
-  const [details, setDetails] = useState<Details>(() => (existing ? detailsFrom(existing) : emptyDetails()));
+  const canReadSchemas = usePermissions().hasPermission("schema.read");
+  const [details, setDetails] = useState<Details>(() => (existing ? detailsFrom(existing) : emptyDetails(canReadSchemas)));
   const [draft, setDraft] = useState<PolicyDraft>(() => (existing ? draftFromPolicy(existing.policy_definition) : emptyDraft()));
   const [keyEdited, setKeyEdited] = useState(!isNew);
   const [step, setStep] = useState<"edit" | "review">("edit");
@@ -126,13 +163,48 @@ export function PermissionEditor({ existing }: { existing?: PermissionDetail }) 
   const update = useUpdatePermission(existing?.id ?? "");
   const save = isNew ? create : update;
 
+  // Imported schemas (Module 06) offered as resources. Choosing one picks tables from it.
+  const schemas = useSchemaList(SCHEMA_LIST, canReadSchemas);
+  const schemaList = schemas.data?.items ?? [];
+  const schemaId = schemaIdOf(details.resourceChoice);
+  const outline = useSchemaOutline(schemaId ?? "", schemaId !== null);
+  const schemaTables = schemaId !== null && outline.data?.schema_id === schemaId ? outline.data.tables : undefined;
+
+  // An existing data permission opens on the imported schema that has every table it names.
+  const needsSchema = (permission: PermissionDetail | undefined, policy: PolicyDraft) =>
+    canReadSchemas && permission?.resource_type === DATA_RESOURCE_TYPE && policyTables(policy).length > 0;
+  const [inferring, setInferring] = useState(() => needsSchema(existing, draft));
+  const outlines = useQueries({
+    queries: (inferring ? schemaList : []).map((schema) => ({
+      queryKey: schemaKeys.outline(schema.id),
+      queryFn: ({ signal }: { signal: AbortSignal }) => getOutline(client, schema.id, signal),
+    })),
+  });
+  if (inferring && (schemas.isError || (schemas.isSuccess && outlines.every((query) => !query.isPending)))) {
+    setInferring(false);
+    const match = schemaList.find((_schema, index) => {
+      const tables = outlines[index]?.data?.tables;
+      return tables !== undefined && schemaCovers(tables, policyTables(draft));
+    });
+    if (match && details.resourceChoice === DATA_RESOURCE_TYPE) setDetails((previous) => ({ ...previous, resourceChoice: `${SCHEMA_CHOICE}${match.id}` }));
+  }
+
+  // Choosing a schema selects all of its tables once its outline has loaded.
+  const [selectAllFor, setSelectAllFor] = useState<string | null>(null);
+  if (selectAllFor !== null && schemaTables && selectAllFor === schemaId) {
+    setSelectAllFor(null);
+    setDraft(selectAllTables(draft, schemaTables));
+  }
+
   // When the server returns a newer version (after a save or refetch), start from it.
   const [source, setSource] = useState(existing);
   if (existing !== source) {
     setSource(existing);
     if (existing) {
+      const next = draftFromPolicy(existing.policy_definition);
       setDetails(detailsFrom(existing));
-      setDraft(draftFromPolicy(existing.policy_definition));
+      setDraft(next);
+      setInferring(needsSchema(existing, next));
     }
   }
 
@@ -140,6 +212,23 @@ export function PermissionEditor({ existing }: { existing?: PermissionDetail }) 
     setSaved(false);
     setDetails((previous) => ({ ...previous, ...changes }));
   };
+  const chooseResource = (choice: string) => {
+    setInferring(false);
+    setSelectAllFor(null);
+    const chosenSchema = schemaIdOf(choice);
+    if (chosenSchema !== null) {
+      set({ resourceChoice: choice, resourceType: DATA_RESOURCE_TYPE });
+      if (chosenSchema !== schemaId) {
+        setDraft(clearTables(draft));
+        setSelectAllFor(chosenSchema);
+      }
+    } else if (choice === CUSTOM_CHOICE) {
+      set({ resourceChoice: choice, resourceType: OTHER_RESOURCES.some((r) => r.value === details.resourceType) ? "" : details.resourceType });
+    } else {
+      set({ resourceChoice: choice, resourceType: choice });
+    }
+  };
+  const chosenSchema = schemaList.find((schema) => schema.id === schemaId);
   const policy = buildPolicy(details.resourceType, draft);
   const normalized = validate.data?.policy_definition ?? policy;
 
@@ -195,6 +284,7 @@ export function PermissionEditor({ existing }: { existing?: PermissionDetail }) 
               <dd className="font-mono text-fg">
                 {details.resourceType} · {details.action}
               </dd>
+              {chosenSchema && <dd className="text-fg-secondary">Tables from {chosenSchema.name}</dd>}
             </div>
             <div>
               <dt className="text-fg-muted">Status</dt>
@@ -263,21 +353,45 @@ export function PermissionEditor({ existing }: { existing?: PermissionDetail }) 
             <label htmlFor="resource-type" className="mb-1.5 block text-sm font-medium text-fg-secondary">
               Resource
             </label>
-            <input
-              id="resource-type"
-              list="resource-types"
-              value={details.resourceType}
-              onChange={(event) => set({ resourceType: event.target.value.trim() })}
-              className={`${INPUT_CLASSES} font-mono`}
-            />
-            <datalist id="resource-types">
-              {COMMON_RESOURCES.map((r) => (
-                <option key={r.value} value={r.value}>
-                  {r.label}
-                </option>
-              ))}
-            </datalist>
-            <p className="mt-1.5 text-xs text-fg-muted">Use database_data for access to tables, columns and rows.</p>
+            <select id="resource-type" value={details.resourceChoice} onChange={(event) => chooseResource(event.target.value)} className={`${SELECT_CLASSES} w-full`}>
+              {details.resourceChoice === "" && <option value="">Choose a resource…</option>}
+              {canReadSchemas && (
+                <optgroup label="Imported schemas">
+                  {schemaList.map((schema) => (
+                    <option key={schema.id} value={`${SCHEMA_CHOICE}${schema.id}`}>
+                      {schema.name}
+                    </option>
+                  ))}
+                  {schemaId !== null && !chosenSchema && <option value={details.resourceChoice}>Selected schema</option>}
+                </optgroup>
+              )}
+              <optgroup label="Other resources">
+                {OTHER_RESOURCES.map((r) => (
+                  <option key={r.value} value={r.value}>
+                    {r.label}
+                  </option>
+                ))}
+                <option value={CUSTOM_CHOICE}>Other (enter a resource name)</option>
+              </optgroup>
+            </select>
+            {details.resourceChoice === CUSTOM_CHOICE && (
+              <input
+                aria-label="Resource name"
+                placeholder="invoices"
+                value={details.resourceType}
+                onChange={(event) => set({ resourceType: event.target.value.trim() })}
+                className={`${INPUT_CLASSES} mt-2 font-mono`}
+              />
+            )}
+            <p className="mt-1.5 text-xs text-fg-muted">
+              {!canReadSchemas
+                ? "You need permission to read schemas to pick tables from an imported schema."
+                : schemas.isError
+                  ? "Imported schemas could not be loaded. You can still enter table names."
+                  : schemas.isSuccess && schemaList.length === 0
+                    ? "No schemas are imported yet. Import one under Schemas, or enter table names."
+                    : "Choose an imported schema to pick its tables and columns."}
+            </p>
           </div>
           <div>
             <label htmlFor="action" className="mb-1.5 block text-sm font-medium text-fg-secondary">
@@ -299,14 +413,26 @@ export function PermissionEditor({ existing }: { existing?: PermissionDetail }) 
       </Card>
 
       <Card title="Access" description="Build the rule with the form below. No JSON needed.">
-        <PolicyBuilder
-          resourceType={details.resourceType}
-          draft={draft}
-          onChange={(next) => {
-            setSaved(false);
-            setDraft(next);
-          }}
-        />
+        {!details.resourceChoice ? (
+          <p className="text-sm text-fg-muted">Choose a resource above to set what this permission allows.</p>
+        ) : schemaId !== null && outline.isPending ? (
+          <Spinner label="Loading schema tables" />
+        ) : (
+          <div className="space-y-4">
+            {schemaId !== null && outline.isError && (
+              <Alert tone="error">{errorMessage(outline.error, "The schema's tables could not be loaded. You can still enter table names.")}</Alert>
+            )}
+            <PolicyBuilder
+              resourceType={details.resourceType}
+              draft={draft}
+              schemaTables={schemaTables}
+              onChange={(next) => {
+                setSaved(false);
+                setDraft(next);
+              }}
+            />
+          </div>
+        )}
       </Card>
 
       {issues.length > 0 && <IssueList title="Fix these before reviewing:" issues={issues} />}
