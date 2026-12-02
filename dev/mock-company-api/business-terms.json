@@ -1,0 +1,47 @@
+[
+  {
+    "name": "Revenue",
+    "description": "Sales value in INR: the sum of orders.total_amount for orders whose status is placed, shipped or delivered. Cancelled and returned orders are excluded.",
+    "kind": "metric",
+    "synonyms": ["sales", "net sales", "turnover"],
+    "related_tables": ["sales.orders"],
+    "related_columns": ["sales.orders.total_amount", "sales.orders.status"],
+    "default_aggregation": "sum",
+    "aggregation_guidance": "Add up total_amount over orders with status placed, shipped or delivered."
+  },
+  {
+    "name": "Order count",
+    "description": "Number of orders, excluding cancelled and returned orders unless the question asks for them.",
+    "kind": "metric",
+    "synonyms": ["number of orders", "orders placed"],
+    "related_tables": ["sales.orders"],
+    "related_columns": ["sales.orders.order_id", "sales.orders.status"],
+    "default_aggregation": "count",
+    "aggregation_guidance": "Count orders with status placed, shipped or delivered."
+  },
+  {
+    "name": "Units sold",
+    "description": "Number of product units sold: the sum of order_items.quantity on orders that are not cancelled or returned.",
+    "kind": "metric",
+    "synonyms": ["quantity sold", "volume"],
+    "related_tables": ["sales.order_items", "sales.orders"],
+    "related_columns": ["sales.order_items.quantity", "sales.orders.status"],
+    "default_aggregation": "sum"
+  },
+  {
+    "name": "Region",
+    "description": "The Indian state a customer is billed in (regions.region_name), reached through customers.region_id.",
+    "kind": "dimension",
+    "synonyms": ["state"],
+    "related_tables": ["sales.regions", "sales.customers"],
+    "related_columns": ["sales.regions.region_name"]
+  },
+  {
+    "name": "Zone",
+    "description": "Group of regions: South, West, North or East (regions.zone).",
+    "kind": "dimension",
+    "synonyms": ["sales zone"],
+    "related_tables": ["sales.regions"],
+    "related_columns": ["sales.regions.zone"]
+  }
+]

@@ -1,0 +1,42 @@
+# Mock company database + GET SQL API for testing OpsPilot locally.
+# Not part of OpsPilot itself. Start it from this folder:
+#
+#   docker compose up -d --build
+#
+# The API is published on 127.0.0.1:8090 only. The database is not published.
+
+name: opspilot-mock-company
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: company
+      POSTGRES_USER: company_owner
+      POSTGRES_PASSWORD: owner-local-only
+    volumes:
+      - ./db:/docker-entrypoint-initdb.d:ro
+      - company-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U company_owner -d company"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  api:
+    build: ./api
+    environment:
+      MOCK_API_KEY: ${MOCK_API_KEY:-opspilot-mock-key-2026}
+      DATABASE_URL: postgresql://opspilot_reader:reader-local-only@db:5432/company
+      MOCK_MAX_ROWS: "5000"
+      PORT: "8090"
+    ports:
+      - "127.0.0.1:${MOCK_API_PORT:-8090}:8090"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  company-data:

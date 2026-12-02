@@ -1,0 +1,128 @@
+{
+  "format_version": 1,
+  "schema_name": "sales",
+  "tables": [
+    {
+      "table_name": "regions",
+      "description": "Indian states where Acme Retail sells, grouped into sales zones",
+      "business_purpose": "One row per sales region (state). Use it to report sales by state or by zone.",
+      "columns": [
+        { "column_name": "region_id", "data_type": "integer", "is_primary_key": true, "description": "Region identifier" },
+        { "column_name": "region_name", "data_type": "varchar(50)", "is_nullable": false, "description": "State name", "business_meaning": "Sales region, e.g. Kerala, Karnataka, Maharashtra" },
+        { "column_name": "zone", "data_type": "varchar(20)", "is_nullable": false, "description": "Sales zone", "business_meaning": "South, West, North or East" },
+        { "column_name": "country", "data_type": "varchar(50)", "is_nullable": false, "description": "Country, always India" }
+      ]
+    },
+    {
+      "table_name": "sales_reps",
+      "description": "Sales representatives and the region each one covers",
+      "business_purpose": "Used to measure sales performance per rep. Every order is credited to one rep.",
+      "columns": [
+        { "column_name": "sales_rep_id", "data_type": "integer", "is_primary_key": true, "description": "Sales rep identifier" },
+        { "column_name": "full_name", "data_type": "varchar(100)", "is_nullable": false, "description": "Sales rep's full name" },
+        { "column_name": "email", "data_type": "varchar(255)", "is_nullable": false, "is_sensitive": true, "description": "Work email address" },
+        { "column_name": "region_id", "data_type": "integer", "is_nullable": false, "is_foreign_key": true, "description": "Region the rep covers" },
+        { "column_name": "hire_date", "data_type": "date", "is_nullable": false, "description": "Date the rep joined" },
+        { "column_name": "is_active", "data_type": "boolean", "is_nullable": false, "description": "False when the rep has left the company" }
+      ]
+    },
+    {
+      "table_name": "customers",
+      "description": "People and companies that buy from Acme Retail",
+      "business_purpose": "One row per billing account. Segment tells consumers (Retail) from business buyers (SMB, Enterprise).",
+      "columns": [
+        { "column_name": "customer_id", "data_type": "integer", "is_primary_key": true, "description": "Customer identifier" },
+        { "column_name": "customer_name", "data_type": "varchar(200)", "is_nullable": false, "description": "Person or company name" },
+        { "column_name": "segment", "data_type": "varchar(20)", "is_nullable": false, "description": "Customer segment", "business_meaning": "Retail (individual consumers), SMB (small and medium businesses) or Enterprise" },
+        { "column_name": "city", "data_type": "varchar(100)", "is_nullable": false, "description": "Billing city, e.g. Kochi, Bengaluru, Mumbai" },
+        { "column_name": "region_id", "data_type": "integer", "is_nullable": false, "is_foreign_key": true, "description": "Region (state) of the billing address" },
+        { "column_name": "email", "data_type": "varchar(255)", "is_nullable": false, "is_sensitive": true, "description": "Billing contact email" },
+        { "column_name": "phone", "data_type": "varchar(20)", "is_sensitive": true, "description": "Billing contact phone number" },
+        { "column_name": "signup_date", "data_type": "date", "is_nullable": false, "description": "Date the customer account was created" }
+      ]
+    },
+    {
+      "table_name": "products",
+      "description": "Product catalogue with list price and cost",
+      "business_purpose": "One row per product (SKU). Use category and brand to group sales; unit_cost to work out margin.",
+      "columns": [
+        { "column_name": "product_id", "data_type": "integer", "is_primary_key": true, "description": "Product identifier" },
+        { "column_name": "product_name", "data_type": "varchar(200)", "is_nullable": false, "description": "Product name" },
+        { "column_name": "category", "data_type": "varchar(50)", "is_nullable": false, "description": "Product category", "business_meaning": "Electronics, Home Appliances, Furniture, Fashion, Grocery or Kitchen" },
+        { "column_name": "brand", "data_type": "varchar(50)", "is_nullable": false, "description": "Manufacturer brand" },
+        { "column_name": "unit_price", "data_type": "numeric(12,2)", "is_nullable": false, "description": "Current list price per unit in INR" },
+        { "column_name": "unit_cost", "data_type": "numeric(12,2)", "is_nullable": false, "description": "Purchase cost per unit in INR", "business_meaning": "Used for gross margin: price minus cost" },
+        { "column_name": "is_active", "data_type": "boolean", "is_nullable": false, "description": "False when the product is discontinued" }
+      ]
+    },
+    {
+      "table_name": "orders",
+      "description": "Customer orders (order header), January 2025 to November 2026",
+      "business_purpose": "One row per order. total_amount is the order value in INR. Exclude cancelled and returned orders when reporting revenue.",
+      "columns": [
+        { "column_name": "order_id", "data_type": "integer", "is_primary_key": true, "description": "Order number" },
+        { "column_name": "customer_id", "data_type": "integer", "is_nullable": false, "is_foreign_key": true, "description": "Customer who placed the order" },
+        { "column_name": "sales_rep_id", "data_type": "integer", "is_nullable": false, "is_foreign_key": true, "description": "Sales rep credited with the order" },
+        { "column_name": "order_date", "data_type": "date", "is_nullable": false, "description": "Date the order was placed" },
+        { "column_name": "status", "data_type": "varchar(20)", "is_nullable": false, "description": "Order status", "business_meaning": "placed, shipped, delivered, cancelled or returned. Revenue counts placed, shipped and delivered only." },
+        { "column_name": "channel", "data_type": "varchar(20)", "is_nullable": false, "description": "Sales channel", "business_meaning": "online (website and app), store (own stores) or partner (marketplaces and resellers)" },
+        { "column_name": "payment_method", "data_type": "varchar(20)", "is_nullable": false, "description": "UPI, Credit Card, Debit Card, Net Banking or Cash on Delivery" },
+        { "column_name": "total_amount", "data_type": "numeric(12,2)", "is_nullable": false, "description": "Order value in INR after discounts", "business_meaning": "Sum of the order's line_total values" }
+      ]
+    },
+    {
+      "table_name": "order_items",
+      "description": "Order lines: which products were bought in each order, in what quantity, at what price",
+      "business_purpose": "One row per product per order. Use it for product and category sales, units sold and margin.",
+      "columns": [
+        { "column_name": "order_item_id", "data_type": "integer", "is_primary_key": true, "description": "Order line identifier" },
+        { "column_name": "order_id", "data_type": "integer", "is_nullable": false, "is_foreign_key": true, "description": "Order this line belongs to" },
+        { "column_name": "product_id", "data_type": "integer", "is_nullable": false, "is_foreign_key": true, "description": "Product sold" },
+        { "column_name": "quantity", "data_type": "integer", "is_nullable": false, "description": "Units sold" },
+        { "column_name": "unit_price", "data_type": "numeric(12,2)", "is_nullable": false, "description": "Price per unit in INR at the time of the order" },
+        { "column_name": "discount_pct", "data_type": "numeric(5,2)", "is_nullable": false, "description": "Discount percentage applied to the line, 0 to 15" },
+        { "column_name": "line_total", "data_type": "numeric(12,2)", "is_nullable": false, "description": "Line value in INR: unit_price x quantity minus discount", "business_meaning": "Revenue of the line" }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "source_table": "sales_reps", "source_column": "region_id",
+      "target_table": "regions", "target_column": "region_id",
+      "relationship_type": "many_to_one", "description": "Region the sales rep covers"
+    },
+    {
+      "source_table": "customers", "source_column": "region_id",
+      "target_table": "regions", "target_column": "region_id",
+      "relationship_type": "many_to_one", "description": "Region (state) of the customer"
+    },
+    {
+      "source_table": "orders", "source_column": "customer_id",
+      "target_table": "customers", "target_column": "customer_id",
+      "relationship_type": "many_to_one", "description": "Who placed the order"
+    },
+    {
+      "source_table": "orders", "source_column": "sales_rep_id",
+      "target_table": "sales_reps", "target_column": "sales_rep_id",
+      "relationship_type": "many_to_one", "description": "Sales rep credited with the order"
+    },
+    {
+      "source_table": "order_items", "source_column": "order_id",
+      "target_table": "orders", "target_column": "order_id",
+      "relationship_type": "many_to_one", "description": "Order the line belongs to"
+    },
+    {
+      "source_table": "order_items", "source_column": "product_id",
+      "target_table": "products", "target_column": "product_id",
+      "relationship_type": "many_to_one", "description": "Product sold on the line"
+    }
+  ],
+  "business_glossary": [
+    { "term": "Revenue", "definition": "Sum of orders.total_amount for orders whose status is placed, shipped or delivered (cancelled and returned orders excluded)", "synonyms": ["sales", "net sales", "turnover"] },
+    { "term": "AOV", "definition": "Average order value: revenue divided by the number of non-cancelled, non-returned orders", "synonyms": ["average order value", "average basket"] },
+    { "term": "Gross margin", "definition": "Sum of order_items.line_total minus order_items.quantity x products.unit_cost, for orders that are not cancelled or returned", "synonyms": ["margin", "profit"] },
+    { "term": "Units sold", "definition": "Sum of order_items.quantity", "synonyms": ["quantity sold", "volume"] },
+    { "term": "Active customer", "definition": "A customer with at least one non-cancelled order in the last 90 days" },
+    { "term": "South zone", "definition": "regions.zone = 'South': Kerala, Karnataka, Tamil Nadu and Telangana", "synonyms": ["south india"] }
+  ]
+}
