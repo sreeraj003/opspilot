@@ -121,6 +121,6 @@ export function TagInput({
   );
 }
 
-export function Checkbox({ label, checked, onChange, description }: { label: string; checked: boolean; onChange: (checked: boolean) => void; description?: string }) {
+export function Checkbox({ label, checked, onChange, description }: { label: ReactNode; checked: boolean; onChange: (checked: boolean) => void; description?: string }) {
   return <BaseCheckbox label={label} description={description} checked={checked} onChange={(event) => onChange(event.target.checked)} />;
 }

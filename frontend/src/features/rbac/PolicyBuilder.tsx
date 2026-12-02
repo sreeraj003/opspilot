@@ -1,4 +1,5 @@
 import { FolderPlus, Plus, Trash2 } from "lucide-react";
+import { useId } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { Checkbox, TagInput } from "@/features/rbac/components";
@@ -17,11 +18,34 @@ import {
   type NodeDraft,
   type PolicyDraft,
 } from "@/features/rbac/policyDraft";
+import {
+  clearTables,
+  draftTableFor,
+  filterColumnSuggestions,
+  outlineTableFor,
+  qualifiedName,
+  selectAllTables,
+  selectableTables,
+  toggleTable,
+} from "@/features/rbac/schemaPicker";
+import type { OutlineTable } from "@/types/schemaRegistry";
 import { VALUE_TYPES, type ValueType } from "@/types/rbac";
 
 // --- row filters ------------------------------------------------------------------------------------
 
-function ConditionEditor({ node, onChange, onRemove, label }: { node: ConditionDraft; onChange: (n: ConditionDraft) => void; onRemove: () => void; label: string }) {
+function ConditionEditor({
+  node,
+  onChange,
+  onRemove,
+  label,
+  columnListId,
+}: {
+  node: ConditionDraft;
+  onChange: (n: ConditionDraft) => void;
+  onRemove: () => void;
+  label: string;
+  columnListId?: string;
+}) {
   const noValue = node.operator === "is_null" || node.operator === "is_not_null";
   const operators = OPERATORS_BY_TYPE[node.valueType];
   const inputType = node.valueType === "date" ? "date" : node.valueType === "number" ? "text" : "text";
@@ -30,6 +54,7 @@ function ConditionEditor({ node, onChange, onRemove, label }: { node: ConditionD
       <input
         aria-label={`${label} column`}
         placeholder="column"
+        list={columnListId}
         value={node.column}
         onChange={(event) => onChange({ ...node, column: event.target.value })}
         className={`${FIELD_CLASSES} w-40 font-mono`}
@@ -102,12 +127,14 @@ function NodeList({
   depth,
   label,
   defaultColumn,
+  columnListId,
 }: {
   nodes: NodeDraft[];
   onChange: (nodes: NodeDraft[]) => void;
   depth: number;
   label: string;
   defaultColumn: string;
+  columnListId?: string;
 }) {
   const update = (index: number, node: NodeDraft) => onChange(nodes.map((n, i) => (i === index ? node : n)));
   const remove = (index: number) => onChange(nodes.filter((_, i) => i !== index));
@@ -116,7 +143,7 @@ function NodeList({
       {nodes.map((node, index) => {
         const name = `${label} ${index + 1}`;
         if (node.kind === "condition") {
-          return <ConditionEditor key={node.id} node={node} label={name} onChange={(n) => update(index, n)} onRemove={() => remove(index)} />;
+          return <ConditionEditor key={node.id} node={node} label={name} columnListId={columnListId} onChange={(n) => update(index, n)} onRemove={() => remove(index)} />;
         }
         return (
           <div key={node.id} role="group" aria-label={`${name} (group)`} className="space-y-2 rounded-control border border-dashed border-line-strong p-3">
@@ -144,6 +171,7 @@ function NodeList({
               depth={depth + 1}
               label={`${name} ›`}
               defaultColumn={defaultColumn}
+              columnListId={columnListId}
             />
           </div>
         );
@@ -164,12 +192,101 @@ function NodeList({
   );
 }
 
+// --- schema pickers ---------------------------------------------------------------------------------
+
+/** Every active table of the chosen schema as a checklist; newly selected tables allow all columns. */
+function TablePicker({ tables, draft, onChange }: { tables: OutlineTable[]; draft: PolicyDraft; onChange: (draft: PolicyDraft) => void }) {
+  const selectable = selectableTables(tables);
+  // Tables an older policy names that this schema does not (or no longer) has: kept, and can be removed.
+  const unknown = draft.tables.filter((name) => !outlineTableFor(selectable, name));
+  const selectedCount = selectable.filter((table) => draftTableFor(draft, table)).length;
+  return (
+    <div>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-medium text-fg-secondary">Allowed tables</p>
+        {selectable.length > 0 && (
+          <div className="flex gap-2">
+            <Button variant="ghost" onClick={() => onChange(selectAllTables(draft, tables))} disabled={selectedCount === selectable.length && unknown.length === 0}>
+              Select all
+            </Button>
+            <Button variant="ghost" onClick={() => onChange(clearTables(draft))} disabled={draft.tables.length === 0}>
+              Clear
+            </Button>
+          </div>
+        )}
+      </div>
+      {selectable.length === 0 ? (
+        <p className="text-sm text-fg-muted">This schema has no active tables.</p>
+      ) : (
+        <div role="group" aria-label="Allowed tables" className="grid max-h-72 gap-2 overflow-y-auto rounded-control border border-line p-3 sm:grid-cols-2">
+          {selectable.map((table) => (
+            <Checkbox
+              key={table.id}
+              label={<span className="font-mono">{qualifiedName(table)}</span>}
+              checked={draftTableFor(draft, table) !== undefined}
+              onChange={(checked) => onChange(toggleTable(draft, table, checked))}
+            />
+          ))}
+          {unknown.map((name) => (
+            <Checkbox
+              key={name}
+              label={<span className="font-mono">{name}</span>}
+              description="Not a table of this schema."
+              checked
+              onChange={() => onChange({ ...draft, tables: draft.tables.filter((t) => t !== name) })}
+            />
+          ))}
+        </div>
+      )}
+      <p className="mt-1.5 text-xs text-fg-muted">
+        {selectedCount} of {selectable.length} tables selected.
+      </p>
+    </div>
+  );
+}
+
+function ColumnPicker({ table, name, values, onChange }: { table: OutlineTable; name: string; values: string[]; onChange: (values: string[]) => void }) {
+  const columns = table.columns.filter((column) => column.is_active);
+  const has = (column: string) => values.some((value) => value.toLowerCase() === column.toLowerCase());
+  return (
+    <fieldset>
+      <legend className="mb-2 text-sm font-medium text-fg-secondary">Allowed columns of {name}</legend>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {columns.map((column) => (
+          <Checkbox
+            key={column.id}
+            label={<span className="font-mono">{column.column_name}</span>}
+            description={column.is_sensitive ? "Sensitive" : undefined}
+            checked={has(column.column_name)}
+            onChange={(checked) =>
+              onChange(checked ? [...values, column.column_name] : values.filter((value) => value.toLowerCase() !== column.column_name.toLowerCase()))
+            }
+          />
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 // --- the builder ------------------------------------------------------------------------------------
 
-export function PolicyBuilder({ resourceType, draft, onChange }: { resourceType: string; draft: PolicyDraft; onChange: (draft: PolicyDraft) => void }) {
+export function PolicyBuilder({
+  resourceType,
+  draft,
+  onChange,
+  schemaTables,
+}: {
+  resourceType: string;
+  draft: PolicyDraft;
+  onChange: (draft: PolicyDraft) => void;
+  /** Tables of the imported schema chosen as the resource; when set, tables and columns are picked from it. */
+  schemaTables?: OutlineTable[];
+}) {
   const isData = resourceType === DATA_RESOURCE_TYPE;
   const set = (changes: Partial<PolicyDraft>) => onChange({ ...draft, ...changes });
   const tableError = (value: string) => (isValidTable(value) ? null : "Use a table name such as sales or finance.sales.");
+  const columnListId = useId();
+  const suggestions = schemaTables ? filterColumnSuggestions(draft, schemaTables) : [];
 
   return (
     <div className="space-y-6">
@@ -189,34 +306,38 @@ export function PolicyBuilder({ resourceType, draft, onChange }: { resourceType:
 
       {draft.effect === "allow" && isData && (
         <>
-          <TagInput
-            label="Allowed tables"
-            values={draft.tables}
-            placeholder="sales"
-            validate={tableError}
-            onChange={(tables) => set({ tables })}
-            hint="Tables will be checked against registered schemas once schema registration is available."
-          />
-          {draft.tables.map((table) => (
-            <div key={table} className="rounded-control border border-line p-4">
-              <Checkbox
-                label={`All columns of ${table}`}
-                checked={draft.allColumns[table] ?? false}
-                onChange={(checked) => set({ allColumns: { ...draft.allColumns, [table]: checked } })}
-              />
-              {!draft.allColumns[table] && (
-                <div className="mt-3">
-                  <TagInput
-                    label={`Allowed columns of ${table}`}
-                    values={draft.columns[table] ?? []}
-                    placeholder="amount"
-                    validate={(value) => (isValidColumn(value) ? null : "Use a column name such as amount.")}
-                    onChange={(columns) => set({ columns: { ...draft.columns, [table]: columns } })}
-                  />
-                </div>
-              )}
-            </div>
-          ))}
+          {schemaTables ? (
+            <TablePicker tables={schemaTables} draft={draft} onChange={onChange} />
+          ) : (
+            <TagInput label="Allowed tables" values={draft.tables} placeholder="sales" validate={tableError} onChange={(tables) => set({ tables })} />
+          )}
+          {draft.tables.map((table) => {
+            const registered = schemaTables ? outlineTableFor(schemaTables, table) : undefined;
+            return (
+              <div key={table} className="rounded-control border border-line p-4">
+                <Checkbox
+                  label={`All columns of ${table}`}
+                  checked={draft.allColumns[table] ?? false}
+                  onChange={(checked) => set({ allColumns: { ...draft.allColumns, [table]: checked } })}
+                />
+                {!draft.allColumns[table] && (
+                  <div className="mt-3">
+                    {registered ? (
+                      <ColumnPicker table={registered} name={table} values={draft.columns[table] ?? []} onChange={(columns) => set({ columns: { ...draft.columns, [table]: columns } })} />
+                    ) : (
+                      <TagInput
+                        label={`Allowed columns of ${table}`}
+                        values={draft.columns[table] ?? []}
+                        placeholder="amount"
+                        validate={(value) => (isValidColumn(value) ? null : "Use a column name such as amount.")}
+                        onChange={(columns) => set({ columns: { ...draft.columns, [table]: columns } })}
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
           <fieldset className="space-y-2">
             <legend className="mb-1 text-sm font-medium text-fg-secondary">Allowed operations</legend>
             <Checkbox label="Read individual rows" checked={draft.operations.read} onChange={(read) => set({ operations: { ...draft.operations, read } })} />
@@ -232,7 +353,21 @@ export function PolicyBuilder({ resourceType, draft, onChange }: { resourceType:
               Only rows matching every restriction are visible. Use a group to allow any of several values.
               {draft.tables.length > 1 && " Write columns as table.column."}
             </p>
-            <NodeList nodes={draft.filters} onChange={(filters) => set({ filters })} depth={1} label="Row filter" defaultColumn="" />
+            <NodeList
+              nodes={draft.filters}
+              onChange={(filters) => set({ filters })}
+              depth={1}
+              label="Row filter"
+              defaultColumn=""
+              columnListId={suggestions.length ? columnListId : undefined}
+            />
+            {suggestions.length > 0 && (
+              <datalist id={columnListId}>
+                {suggestions.map((column) => (
+                  <option key={column} value={column} />
+                ))}
+              </datalist>
+            )}
           </fieldset>
           <fieldset className="space-y-2">
             <legend className="mb-1 text-sm font-medium text-fg-secondary">Results</legend>

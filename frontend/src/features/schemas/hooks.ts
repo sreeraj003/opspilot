@@ -26,12 +26,13 @@ export const schemaKeys = {
   history: (id: string, params: object) => ["schemas", "scope", id, "history", params] as const,
 };
 
-export function useSchemaList(params: SchemaListParams) {
+export function useSchemaList(params: SchemaListParams, enabled = true) {
   const client = useApiClient();
   return useQuery({
     queryKey: schemaKeys.list(params),
     queryFn: ({ signal }) => api.listSchemas(client, params, signal),
     placeholderData: keepPreviousData,
+    enabled,
   });
 }
 
