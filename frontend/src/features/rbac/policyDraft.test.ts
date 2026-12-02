@@ -10,7 +10,7 @@ import {
   summarizePolicy,
   validateDraft,
   type PolicyDraft,
-} from "@/features/rbac/policyBuilder";
+} from "@/features/rbac/policyDraft";
 
 const DATA = "database_data";
 

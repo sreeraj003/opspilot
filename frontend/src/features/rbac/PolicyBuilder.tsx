@@ -16,7 +16,7 @@ import {
   type ConditionDraft,
   type NodeDraft,
   type PolicyDraft,
-} from "@/features/rbac/policyBuilder";
+} from "@/features/rbac/policyDraft";
 import { VALUE_TYPES, type ValueType } from "@/types/rbac";
 
 // --- row filters ------------------------------------------------------------------------------------
