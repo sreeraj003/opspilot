@@ -369,7 +369,7 @@ def test_context_refuses_intents_that_need_restricted_or_unregistered_fields() -
 
 
 def test_prompt_is_versioned_and_states_the_rules() -> None:
-    assert PROMPT_VERSION == "sql-generation-v1"
+    assert PROMPT_VERSION == "sql-generation-v2"
     for rule in ("SELECT *", "relationships", "dialect", "clarification_required", "INSERT", "DROP", "never claim"):
         assert rule.lower() in SYSTEM_PROMPT.lower()
     messages = build_messages(context().payload())
@@ -417,3 +417,52 @@ def test_metric_term_guidance_reaches_the_context() -> None:
     [section] = context(intent, terms=[revenue]).payload()["business_terms"]
     assert section["calculation_rule"] == "Exclude cancelled orders." and section["aggregation"] == "sum"
     assert intent.requested_metrics[0].aggregation == AggregationType.SUM and ref("sales.orders.id").table == "sales.orders"
+
+
+# --- schema.table quoted as one identifier ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        'SELECT SUM(o.total_amount) AS revenue FROM "sales.orders" AS o',
+        'SELECT SUM("sales.orders".total_amount) AS revenue FROM "sales.orders"',
+        'SELECT SUM(o.total_amount) AS revenue FROM "Sales.Orders" o',
+    ],
+)
+def test_supplied_table_quoted_as_one_name_is_split_into_schema_and_table(sql: str) -> None:
+    """Models often write "sales.orders"; PostgreSQL would read that as a table literally named so."""
+    result = PreliminarySQLValidator(context()).validate(sql)
+
+    assert result.passed, result.issues
+    assert result.referenced_tables == ["sales.orders"]
+    assert result.referenced_columns == ["sales.orders.total_amount"]
+    assert result.sql is not None and '"sales.orders"' not in result.sql.lower()
+    assert "FROM sales.orders" in result.sql
+
+
+def test_split_works_in_each_dialect_and_with_joins() -> None:
+    sql = (
+        'SELECT c.region, SUM(o.total_amount) AS revenue FROM "sales.orders" AS o '
+        'JOIN "sales.customers" AS c ON o.customer_id = c.id GROUP BY c.region ORDER BY revenue DESC LIMIT 5'
+    )
+    result = PreliminarySQLValidator(context(ranking_intent())).validate(sql)
+    assert result.passed, result.issues
+    assert result.referenced_tables == ["sales.customers", "sales.orders"]
+
+    tsql = "SELECT SUM(o.total_amount) AS revenue FROM [sales.orders] AS o"
+    result = PreliminarySQLValidator(context(database_type="sqlserver")).validate(tsql)
+    assert result.passed, result.issues
+    assert result.sql is not None and "sales.orders" in result.sql and "[sales.orders]" not in result.sql
+
+
+def test_quoted_dotted_name_outside_the_context_is_not_split_and_explains_the_quoting() -> None:
+    result = PreliminarySQLValidator(context()).validate('SELECT SUM(p.salary) AS total FROM "hr.payroll" AS p')
+
+    assert [i.code for i in result.issues] == ["unqualified_table"]
+    assert "one quoted name" in result.issues[0].message
+    assert result.referenced_tables == [] and result.sql is None
+
+
+def test_prompt_says_not_to_quote_schema_and_table_together() -> None:
+    assert "Never put schema.table inside one pair of quotes" in SYSTEM_PROMPT

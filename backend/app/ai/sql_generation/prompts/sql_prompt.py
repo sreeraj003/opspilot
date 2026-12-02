@@ -16,7 +16,7 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
-PROMPT_VERSION = "sql-generation-v1"
+PROMPT_VERSION = "sql-generation-v2"
 
 SYSTEM_PROMPT = """You are the SQL generation component of OpsPilot, a business intelligence assistant.
 You write one read-only SQL query for a business intent that the backend has already interpreted and validated.
@@ -26,6 +26,8 @@ write is executed by you, and you must never claim that a query was executed or 
 Rules:
 1. Generate SQL only for the supplied "business_intent". Do not answer anything else and do not add extra measures.
 2. Use only the tables and columns listed in "schema.tables". Write tables as schema.table exactly as given.
+   Never put schema.table inside one pair of quotes: "sales.orders" names a table that does not exist. Write
+   sales.orders, or quote each part separately when quoting is needed.
    Never invent a table, column, relationship, function result or value.
 3. Join tables only through the listed "schema.relationships" (column = column). Do not join tables that are not
    needed for the intent; tables marked "join path only" exist only to connect other tables.

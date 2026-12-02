@@ -14,6 +14,11 @@ regular expressions are not used to understand SQL):
    MySQL or outside ``ARRAY[...]`` in PostgreSQL).
 2. Parse: the SQL parses, exactly one statement exists, and it is a SELECT
    (optionally with ``WITH`` or a set operation of SELECTs).
+   A supplied table written as one quoted name (``"sales.orders"``) is
+   rewritten as ``sales.orders`` before the table checks: in every supported
+   dialect that quoting names a table literally called "sales.orders", which
+   does not exist, and models write it often. Only names that are exactly a
+   supplied table are rewritten; the normalized SQL carries the fix.
 3. Unsafe constructs anywhere in the tree: DML, DDL, DCL, MERGE, EXEC/CALL,
    commands the parser could not understand, SELECT INTO, locking clauses,
    transactions, SET, stored-procedure and dynamic-SQL functions, system
@@ -38,6 +43,7 @@ Issues from steps 4 to 9 (and syntax or dialect errors) are *correctable*: the
 service may ask the model again, with these backend-written messages only.
 """
 
+import re
 from dataclasses import dataclass, field
 
 import sqlglot
@@ -103,6 +109,7 @@ _SYSTEM_SCHEMAS = frozenset(
     {"information_schema", "pg_catalog", "pg_toast", "sys", "mysql", "performance_schema", "master", "msdb", "tempdb"}
 )
 _NUMERIC = "number"
+_PLAIN_IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]*")
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +180,7 @@ class PreliminarySQLValidator:
         self._check_unsafe(statement, result)
         if result.unsafe:
             return result
+        self._split_quoted_qualified_names(statement)
         if not self._check_tables(statement, result):
             return result
         qualified = self._qualify(statement, result)
@@ -288,6 +296,34 @@ class PreliminarySQLValidator:
     # 4. tables
     # =========================================================================================
 
+    def _split_quoted_qualified_names(self, statement: exp.Expression) -> None:
+        """``"sales.orders"`` (one quoted identifier) -> ``sales.orders`` when it is exactly a supplied table.
+
+        Column qualifiers written the same way (``"sales.orders".total_amount``)
+        are rewritten too. Names that are not supplied tables are left alone and
+        fail the table check as before, so nothing outside the context is reached.
+        """
+        renamed: dict[str, tuple[str, str]] = {}
+        for table in statement.find_all(exp.Table):
+            if table.db or table.catalog or not isinstance(table.this, exp.Identifier) or "." not in table.name:
+                continue
+            context_table = self._context.table(table.name.strip())
+            if context_table is None:
+                continue
+            parts = (context_table.table.schema_name, context_table.table.table_name)
+            table.set("db", _identifier(parts[0]))
+            table.set("this", _identifier(parts[1]))
+            renamed[context_table.table.qualified.lower()] = parts
+        if not renamed:
+            return
+        for column in statement.find_all(exp.Column):
+            if column.args.get("db") or column.args.get("catalog"):
+                continue
+            parts = renamed.get(column.table.strip().lower())
+            if parts is not None:
+                column.set("db", _identifier(parts[0]))
+                column.set("table", _identifier(parts[1]))
+
     def _check_tables(self, statement: exp.Expression, result: PreliminaryResult) -> bool:
         cte_names = {cte.alias_or_name.lower() for cte in statement.find_all(exp.CTE)}
         found: list[str] = []
@@ -305,6 +341,16 @@ class PreliminarySQLValidator:
             if table.catalog:
                 result.issues.append(
                     SQLIssue("cross_database_reference", f"Write table '{table.sql(dialect=self._read)}' as schema.table only.")
+                )
+                ok = False
+                continue
+            if not db and "." in name:
+                result.issues.append(
+                    SQLIssue(
+                        "unqualified_table",
+                        f"Table '{name}' is written as one quoted name. Write the schema and the table as separate "
+                        "identifiers (schema.table), never inside one pair of quotes.",
+                    )
                 )
                 ok = False
                 continue
@@ -575,6 +621,11 @@ class PreliminarySQLValidator:
 
 
 # --- helpers ------------------------------------------------------------------------------------------------
+
+
+def _identifier(name: str) -> exp.Identifier:
+    """An identifier in registry spelling, quoted only when an unquoted one would change its meaning."""
+    return exp.to_identifier(name, quoted=_PLAIN_IDENTIFIER.fullmatch(name) is None)
 
 
 def _describe(node: exp.Expression) -> str:
