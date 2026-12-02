@@ -113,8 +113,10 @@ class ConversationMaintenance:
             async with transaction(self._session):
                 self._repo.audit("sessions_purged", status="deleted",
                                  details={"sessions": total, "retention_days": days})
-            logger.info("Conversations removed by retention", extra={"event": "chat.sessions_purged",
-                                                                     "count": total, "retention_days": days})
+            # Without a retention period only conversations users deleted are removed.
+            logger.info("Deleted or expired conversations removed", extra={"event": "chat.sessions_purged",
+                                                                           "count": total, "retention_days": days,
+                                                                           "user_deleted_only": days is None})
         return total
 
     async def _purgeable(self, older_than: datetime | None) -> list[uuid.UUID]:

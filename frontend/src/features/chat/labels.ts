@@ -48,7 +48,7 @@ export const FAILURE_TITLES: Record<string, string> = {
   result_unavailable: "Result no longer available",
   answer_generation_failed: "The answer could not be written",
   schema_unavailable: "Data source unavailable",
-  provider_unavailable: "AI service unavailable",
+  provider_unavailable: "AI service problem",
   rate_limited: "Too many questions",
   interrupted: "Interrupted",
   cancelled: "Cancelled",

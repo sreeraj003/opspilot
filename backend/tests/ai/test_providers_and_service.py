@@ -234,7 +234,9 @@ async def test_successful_generation_sends_openai_compatible_request(provider_ap
     body = provider_api.last_json()
     assert body["model"] == MODEL and body["stream"] is False
     assert body["messages"] == [m.model_dump() for m in MESSAGES]
-    assert body["temperature"] == 0.2 and body["max_tokens"] == 1024
+    assert body["temperature"] == 0.2 and body["max_tokens"] == 4096
+    # NVIDIA reasoning models think by default; OpsPilot asks them not to (NVIDIA_THINKING=off).
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}
 
     assert response.content == "OK" and response.provider == "nvidia" and response.model == MODEL
     assert response.finish_reason == "stop" and response.attempts == 1
@@ -375,6 +377,63 @@ async def test_malformed_responses(provider_api: FakeProvider, body: Any) -> Non
     with pytest.raises(ProviderResponseError) as error:
         await service.generate(MESSAGES)
     assert error.value.category is ProviderErrorCategory.MALFORMED_RESPONSE
+    assert usage.entries[0].status == "failure"
+
+
+@pytest.mark.parametrize(
+    ("thinking", "expected"),
+    [("off", {"enable_thinking": False}), ("on", {"enable_thinking": True}), ("model_default", None)],
+)
+async def test_nvidia_thinking_setting(provider_api: FakeProvider, thinking: str, expected: Any) -> None:
+    service, *_ = make_service(provider_api, nvidia_settings(nvidia_thinking=thinking))
+    await service.generate(MESSAGES)
+    assert provider_api.last_json().get("chat_template_kwargs") == expected
+
+
+async def test_openai_compatible_provider_sends_no_thinking_setting(provider_api: FakeProvider) -> None:
+    config = ProviderConfigService(nvidia_settings(
+        ai_provider="openai_compatible", openai_compatible_api_key=OTHER_KEY,
+        openai_compatible_base_url=NVIDIA_URL, openai_compatible_model=MODEL,
+    )).active()
+    assert config.extra_body == {}
+
+
+async def test_leading_think_block_is_removed_from_the_answer(provider_api: FakeProvider) -> None:
+    provider_api.reply(200, completion('<think>\nThe user wants orders.\n</think>\n\n{"intent": "count"}'))
+    service, *_ = make_service(provider_api)
+    response = await service.generate(MESSAGES)
+    assert response.content == '{"intent": "count"}'
+
+
+async def test_reasoning_fields_are_never_used_as_the_answer(provider_api: FakeProvider) -> None:
+    body = completion("OK")
+    body["choices"][0]["message"]["reasoning_content"] = "thinking out loud"
+    provider_api.reply(200, body)
+    service, *_ = make_service(provider_api)
+    assert (await service.generate(MESSAGES)).content == "OK"
+
+
+@pytest.mark.parametrize(
+    ("content", "reasoning", "finish_reason", "message"),
+    [
+        (None, "long chain of thought", "length", "used up its output token limit before writing an answer (it spent"),
+        ("<think>never closed", None, "length", "used up its output token limit before writing an answer (it spent"),
+        ("", None, "length", "used up its output token limit before writing an answer."),
+        (None, "only thoughts", "stop", "returned only its reasoning and no answer"),
+        ("   ", None, "stop", "returned an empty answer"),
+    ],
+)
+async def test_no_answer_text_is_a_clear_malformed_response(
+    provider_api: FakeProvider, content: Any, reasoning: Any, finish_reason: str, message: str,
+) -> None:
+    body = completion("x", finish_reason=finish_reason)
+    body["choices"][0]["message"] = {"role": "assistant", "content": content, "reasoning": reasoning}
+    provider_api.reply(200, body)
+    service, usage, *_ = make_service(provider_api)
+    with pytest.raises(ProviderResponseError) as error:
+        await service.generate(MESSAGES)
+    assert error.value.category is ProviderErrorCategory.MALFORMED_RESPONSE
+    assert message in error.value.message and "chain of thought" not in error.value.message
     assert usage.entries[0].status == "failure"
 
 

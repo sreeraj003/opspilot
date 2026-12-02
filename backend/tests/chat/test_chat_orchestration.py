@@ -234,6 +234,21 @@ def test_provider_outage_during_understanding(chat: Chat) -> None:
     assert chat.sql_requests() == []
 
 
+def test_unusable_model_reply_is_not_reported_as_an_outage(chat: Chat) -> None:
+    _, headers = chat.chatter()
+    session = chat.create(headers)
+    chat.g._fresh_queue()
+    chat.g.provider.queue.clear()
+    # A reasoning model that spent its whole output budget thinking: no answer text.
+    chat.g.provider.reply(200, {"choices": [{"message": {"role": "assistant", "content": None,
+                                                         "reasoning_content": "thinking"},
+                                             "finish_reason": "length"}]})
+    reply = chat.ask(session["id"], QUESTION, headers)
+    assert reply["status"] == "failed" and reply["failure_category"] == "provider_unavailable", reply
+    assert "reply could not be used" in reply["content"] and "not available right now" not in reply["content"]
+    assert chat.sql_requests() == []
+
+
 def test_inactive_data_source_stops_the_turn(chat: Chat) -> None:
     _, headers = chat.chatter()
     session = chat.create(headers)

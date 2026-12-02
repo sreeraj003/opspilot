@@ -68,7 +68,7 @@ def test_providers_list_shows_configuration_without_credentials(ai: Ai) -> None:
     assert nvidia["name"] == "nvidia" and nvidia["is_active"] and nvidia["configured"]
     assert nvidia["model"] == MODEL and nvidia["base_url"] == "https://integrate.api.nvidia.com/v1"
     assert nvidia["credential"] == {"configured": True, "source": "environment", "reference": "NVIDIA_API_KEY"}
-    assert nvidia["missing_settings"] == [] and nvidia["max_output_tokens"] == 1024
+    assert nvidia["missing_settings"] == [] and nvidia["max_output_tokens"] == 4096
     assert other["name"] == "openai_compatible" and not other["is_active"] and not other["configured"]
     _no_secret(body)
 

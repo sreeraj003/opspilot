@@ -166,13 +166,19 @@ class Settings(BaseSettings):
     nvidia_api_key: SecretStr | None = None
     nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
     nvidia_model: str | None = None
+    # Reasoning ("thinking") for NVIDIA models that support it, such as Nemotron. These models
+    # think by default, and the thinking counts against the output token limit, so a long
+    # chain of thought can leave no room for the answer. "off" asks the model not to think
+    # (chat_template_kwargs.enable_thinking=false), "on" asks it to, and "model_default"
+    # sends nothing (use it if a model rejects the setting).
+    nvidia_thinking: Literal["off", "on", "model_default"] = "off"
     # Any other OpenAI-compatible endpoint (OpenAI, Azure OpenAI proxy, vLLM, a gateway, ...).
     openai_compatible_api_key: SecretStr | None = None
     openai_compatible_base_url: str | None = None
     openai_compatible_model: str | None = None
     # Generation defaults applied to every request; a request may lower max tokens, never raise it.
     ai_temperature: float = Field(default=0.2, ge=0.0, le=2.0)
-    ai_max_output_tokens: int = Field(default=1024, ge=1, le=32768)
+    ai_max_output_tokens: int = Field(default=4096, ge=1, le=32768)
     # Seconds one provider request may take (connect + response), per attempt.
     ai_request_timeout_seconds: float = Field(default=60.0, ge=1.0, le=600.0)
     # Extra attempts for transient failures only (connection refused, 429, 502, 503). 0 disables retries.
