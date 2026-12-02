@@ -1,11 +1,16 @@
+import { MessagesSquare } from "lucide-react";
+
 import { SystemStatusPanel } from "@/components/SystemStatusPanel";
+import { ButtonLink } from "@/components/ui/Button";
 import { useAuth } from "@/features/auth/authContext";
+import { usePermissions } from "@/features/permissions/permissionsContext";
 import { PRODUCT_PRINCIPLES } from "@/features/product/principles";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 
 export function HomePage() {
   useDocumentTitle();
   const { user } = useAuth();
+  const { hasPermission } = usePermissions();
   const firstName = user?.full_name.trim().split(/\s+/)[0];
   return (
     <div className="space-y-10">
@@ -16,6 +21,11 @@ export function HomePage() {
           An AI-powered business intelligence assistant. Ask questions about your business in natural language and
           get answers grounded in your company&apos;s real data.
         </p>
+        {hasPermission("ai.chat.use") && (
+          <ButtonLink to="/chat" variant="primary" className="mt-6">
+            <MessagesSquare aria-hidden="true" className="h-4 w-4" /> Ask a question
+          </ButtonLink>
+        )}
         <ul className="mt-8 grid gap-5 border-t border-line-subtle pt-6 sm:grid-cols-3">
           {PRODUCT_PRINCIPLES.map(({ icon: Icon, title, text }) => (
             <li key={title} className="flex gap-3">

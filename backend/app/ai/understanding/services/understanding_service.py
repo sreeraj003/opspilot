@@ -62,6 +62,12 @@ from app.ai.understanding.schemas.api import (
     ValidationIssueView,
     ValidationView,
 )
+from app.ai.understanding.schemas.conversation import (
+    CONVERSATION_PROMPT_VERSION,
+    CONVERSATION_RULES,
+    ConversationContext,
+    conversation_payload,
+)
 from app.ai.understanding.schemas.intent import (
     AggregationSpec,
     MAX_QUESTION_CHARS,
@@ -141,6 +147,7 @@ class _Run:
     matches: list[TermMatch] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)
     error_category: str | None = None
+    conversation: ConversationContext | None = None
 
 
 class QuestionUnderstandingService:
@@ -189,11 +196,15 @@ class QuestionUnderstandingService:
     # =========================================================================================
 
     async def understand(
-        self, user: User, request: UnderstandRequest, *, preview: bool = False
+        self, user: User, request: UnderstandRequest, *, preview: bool = False,
+        conversation: ConversationContext | None = None,
     ) -> UnderstandingResponse | PreviewResponse:
+        """Interpret one question. ``conversation`` (Module 14 only, never from an API body) lets a follow-up
+        question refer to earlier turns; everything else, including every permission check, is unchanged."""
         run = _Run(
             intent_id=uuid.uuid4(), preview=preview, started=time.perf_counter(),
             question=request.question, original_question=request.question,
+            conversation=conversation if conversation is not None and not conversation.is_empty else None,
         )
         try:
             response = await self._understand(user, request, run)
@@ -245,9 +256,11 @@ class QuestionUnderstandingService:
         if not permissions.has_any_data_access:
             return self._denied(run, schema, permissions, NO_ACCESS_REASON, no_access=True)
 
-        # 4. business terms
+        # 4. business terms. A follow-up also matches the wording of the earlier turns it refers to (for
+        # relevance only: the restricted-term denial below looks at the user's current words).
         usable, restricted_terms = self._split_terms(await self._terminology.active_terms(schema.source_id), schema, permissions)
-        run.matches = term_matches(question, usable)
+        relevance_text = question if run.conversation is None else f"{question} {run.conversation.reference_text()}"
+        run.matches = term_matches(relevance_text, usable)
         matched_phrases = {" ".join(m.matched_text.lower().split()) for m in run.matches}
         restricted_hits = [m for m in term_matches(question, restricted_terms) if m.matched_text.lower() not in matched_phrases]
         if restricted_hits:
@@ -257,7 +270,7 @@ class QuestionUnderstandingService:
         permitted = [key for key, table in schema.tables.items() if permissions.table_allowed(table.qualified)]
         term_tables = {t.lower() for m in run.matches for t in m.term.related_tables}
         run.selection = self._selector.select(
-            question, schema, candidates=permitted, term_tables=term_tables,
+            relevance_text, schema, candidates=permitted, term_tables=term_tables,
             max_tables=self._settings.ai_understand_max_schema_tables,
         )
         context_terms = self._context_terms(usable, run.selection.tables, run.matches)
@@ -266,7 +279,10 @@ class QuestionUnderstandingService:
             question, schema, run.selection.tables, permissions, context_terms,
             today=resolver.today.isoformat(), timezone=tz.name,
         )
-        messages = build_messages(payload)
+        if run.conversation is not None:
+            # Only what the user may query now; earlier answers and their numbers are never included.
+            payload["conversation"] = conversation_payload(run.conversation, permissions)
+        messages = build_messages(payload, conversation_rules=CONVERSATION_RULES if run.conversation else None)
         run.prompt_chars = sum(len(m["content"]) for m in messages)
 
         # 6-7. ask, parse, validate (bounded corrections)
@@ -283,7 +299,8 @@ class QuestionUnderstandingService:
             return self._denied(run, schema, permissions, DENIED_REASON)
 
         # 8. clarification
-        clarification = self._clarifier.evaluate(output, validated, run.matches, answered=request.answered_clarifications)
+        answered = [*request.answered_clarifications, *(run.conversation.answered_keys if run.conversation else ())]
+        clarification = self._clarifier.evaluate(output, validated, run.matches, answered=answered)
 
         # 9. independent authorization of what the intent needs
         operation = self._operation(output, validated)
@@ -606,7 +623,7 @@ class QuestionUnderstandingService:
             timezone=run.timezone,
             timezone_source=run.timezone_source,
             reference_time=(run.now or self._clock()).isoformat(),
-            prompt_version=PROMPT_VERSION,
+            prompt_version=PROMPT_VERSION if run.conversation is None else f"{PROMPT_VERSION}+{CONVERSATION_PROMPT_VERSION}",
             schema_selection=SchemaSelectionView(
                 strategy=selection.strategy,
                 selected_tables=list(selection.tables),
@@ -674,7 +691,8 @@ class QuestionUnderstandingService:
                         requires_clarification=clarification,
                         validation_outcome=validation,
                         error_category=run.error_category,
-                        details={"issue_codes": sorted({i.code for i in run.issues}), "corrections": run.corrections},
+                        details={"issue_codes": sorted({i.code for i in run.issues}), "corrections": run.corrections,
+                                 "conversation_turns": len(run.conversation.turns) if run.conversation else 0},
                     )
                 )
         except SQLAlchemyError as exc:

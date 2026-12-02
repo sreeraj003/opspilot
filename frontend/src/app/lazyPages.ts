@@ -25,3 +25,4 @@ export const SettingsPage = lazy(() => import("@/pages/SettingsPage").then((m) =
 export const AuditLogPage = lazy(() => import("@/pages/AuditLogPage").then((m) => ({ default: m.AuditLogPage })));
 export const UsagePage = lazy(() => import("@/pages/UsagePage").then((m) => ({ default: m.UsagePage })));
 export const SystemHealthPage = lazy(() => import("@/pages/SystemHealthPage").then((m) => ({ default: m.SystemHealthPage })));
+export const ChatPage = lazy(() => import("@/pages/ChatPage").then((m) => ({ default: m.ChatPage })));

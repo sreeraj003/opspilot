@@ -326,6 +326,30 @@ class Settings(BaseSettings):
     # Module 17: how often the API process applies the audit and usage retention periods set by an
     # administrator (Retention settings). 0 disables the automatic run (the manual one stays).
     audit_retention_interval_seconds: int = Field(default=21_600, ge=0, le=604_800)
+    # --- Conversations (Module 14). See docs/CONVERSATIONS.md. ---------------------------------
+    # Longest chat message a user may send (characters). Questions longer than Module 09's limit
+    # (1000 characters, including a clarification answer appended to its question) are refused.
+    chat_max_message_chars: int = Field(default=1000, ge=10, le=1000)
+    # Chat messages each user may send per minute (each one can run the whole query pipeline).
+    chat_rate_limit_per_user: int = Field(default=10, ge=1, le=1000)
+    # Earlier user turns given to the model as conversation context for a follow-up question.
+    chat_context_max_turns: int = Field(default=3, ge=0, le=10)
+    # Characters of conversation context (earlier questions and interpretations) at most.
+    chat_context_max_chars: int = Field(default=4000, ge=500, le=20_000)
+    # A previous turn older than this is not used to interpret a follow-up question.
+    chat_context_max_age_minutes: int = Field(default=1440, ge=1, le=43_200)
+    # An unanswered clarification question expires after this; the next message is a new question.
+    chat_clarification_ttl_minutes: int = Field(default=60, ge=1, le=10_080)
+    # Clarification rounds for one question before the assistant asks the user to rephrase it.
+    chat_max_clarification_rounds: int = Field(default=3, ge=1, le=10)
+    # A message still processing after this is marked failed by the sweep (never re-run).
+    chat_processing_timeout_seconds: int = Field(default=600, ge=30, le=7200)
+    # How often stuck messages, expired clarifications and retention are swept (0 turns it off).
+    chat_sweep_interval_seconds: int = Field(default=60, ge=0, le=86_400)
+    # Longest time one status stream stays open; the client reconnects or reads the message.
+    chat_stream_max_seconds: int = Field(default=300, ge=5, le=3600)
+    # Conversations one user may keep (active and archived).
+    chat_max_sessions_per_user: int = Field(default=500, ge=1, le=10_000)
 
     @field_validator(
         "database_url",

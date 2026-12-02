@@ -8,10 +8,11 @@ language based on the real results.
 Each company installs and runs its **own independent copy** of OpsPilot AI. It is not a multi-tenant SaaS
 product, and it never connects directly to the company's business database.
 
-> **Status:** Modules 01 to 12 are implemented: foundation, application database, authentication, roles and
+> **Status:** Modules 01 to 19 are implemented: foundation, application database, authentication, roles and
 > permissions, the frontend design system, the schema registry, the company GET API connector, the AI provider
-> layer, question understanding, SQL generation, the SQL security guard and query execution. The chat interface
-> and natural-language answers arrive in later modules. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
+> layer, question understanding, SQL generation, the SQL security guard, query execution, business answers,
+> conversations (chat with follow-ups and clarifications), visualizations, exports, administration and production
+> deployment. See [PROJECT_STATUS.md](PROJECT_STATUS.md) and [docs/CONVERSATIONS.md](docs/CONVERSATIONS.md).
 
 ## Architecture overview
 
@@ -516,6 +517,26 @@ currency and locale (`BUSINESS_CURRENCY`, `BUSINESS_LOCALE`); no currency is ass
 | `POST /answers/{id}/regenerate` | same | A new answer for the same result (limited) |
 
 Rules, calculations, validation and examples: [docs/ANSWER_GENERATION.md](docs/ANSWER_GENERATION.md).
+
+## Conversations
+
+**Conversations** (sidebar, permission `ai.chat.use`) is where business users ask questions in a chat. Each question
+runs the whole pipeline (understanding, SQL generation, security validation with a new single-use approval, one
+execution, the answer and the chart recommendation) in the background; the page follows the steps live and can be
+closed at any time. Follow-ups ("and by product?", "the same for last month") use the earlier questions'
+interpretations, filtered by the user's current permissions, never earlier answers or results. Clarification
+questions are answered in the chat. Each reply shows the result, the full answer, charts and export, and how it was
+produced.
+
+| Endpoint (under `/api/v1/chat`) | Purpose |
+| --- | --- |
+| `POST /sessions`, `GET /sessions`, `GET/PATCH/DELETE /sessions/{id}` | start, list and search, rename, archive, restore, delete |
+| `POST /sessions/{id}/messages`, `GET /sessions/{id}/messages` | ask (`202`, idempotent with `client_message_id`), read in order |
+| `GET /messages/{id}`, `GET /messages/{id}/artifacts`, `GET /messages/{id}/events` | one reply, what produced it, its status events (SSE) |
+| `POST /messages/{id}/cancel`, `POST /messages/{id}/regenerate-answer` | cancel before execution; rewrite the answer without re-running |
+| `GET /search?q=` | search your message history |
+
+Details, configuration (`CHAT_*`), retention and a multi-turn example: [docs/CONVERSATIONS.md](docs/CONVERSATIONS.md).
 
 ## Charts
 

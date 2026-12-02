@@ -81,6 +81,8 @@ class Permission(StrEnum):
     AI_ANSWER_GENERATE = "ai.answer.generate"
     # Module 15: visualizations of own execution results.
     AI_VISUALIZATION_USE = "ai.visualization.use"
+    # Module 14: conversations (each message still needs the permissions of every pipeline step).
+    AI_CHAT_USE = "ai.chat.use"
     # Module 17: audit log explorer, audit retention and usage monitoring.
     AUDIT_READ = "audit.read"
     AUDIT_MANAGE = "audit.manage"
@@ -285,6 +287,14 @@ SYSTEM_PERMISSIONS: tuple[SystemPermissionDefinition, ...] = (
         "Use visualizations",
         "Generate, save, change and delete charts of own query results and start drill-down questions (charts are "
         "built only from results re-authorized with current data permissions).",
+        True,
+    ),
+    # A conversation runs the same pipeline as the separate pages: every step still needs its own permission.
+    SystemPermissionDefinition(
+        Permission.AI_CHAT_USE,
+        "Use conversations",
+        "Ask business questions in conversations with follow-up questions and clarifications. Each question still "
+        "needs the permissions of every step it runs (understand, generate, validate, execute, answer).",
         True,
     ),
     # Reading the audit trail is an oversight capability that can be delegated (for example to an

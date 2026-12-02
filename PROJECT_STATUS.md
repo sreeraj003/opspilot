@@ -2,12 +2,11 @@
 
 ## Current module
 
-**Module 19: End-to-end integration, security testing and release readiness.** Completed on 2026-12-01. Awaiting the
-project owner's review. This is a stabilization module: no product features were added.
-
-Modules 01 to 13 and 15 to 19 are on `main` (19 after merge). **Module 14 (chat) is not built**; the owner chose to
-build it as a separate module after this release pass. Release notes: [RELEASE_NOTES.md](RELEASE_NOTES.md). Go-live
-checklist: [docs/deployment/PRODUCTION_READINESS.md](docs/deployment/PRODUCTION_READINESS.md).
+**Module 14: Conversational AI, chat sessions and context management.** Completed on 2026-12-01. Awaiting the
+project owner's review. Built after the Module 19 release pass, on top of Modules 01 to 13 and 15 to 19, which are on
+`main`. Reference: [docs/CONVERSATIONS.md](docs/CONVERSATIONS.md) (with a multi-turn example). Release notes:
+[RELEASE_NOTES.md](RELEASE_NOTES.md). Go-live checklist:
+[docs/deployment/PRODUCTION_READINESS.md](docs/deployment/PRODUCTION_READINESS.md).
 
 ## Completed modules
 
@@ -25,12 +24,99 @@ checklist: [docs/deployment/PRODUCTION_READINESS.md](docs/deployment/PRODUCTION_
 | 11 | SQL security and execution guard | Complete |
 | 12 | Query execution | Complete |
 | 13 | Answer generation and insights | Complete |
-| 14 | Chat interface | **Not built** |
-| 15 | Visualizations | Complete (in the execution result view) |
+| 14 | Conversations: chat sessions, follow-ups, clarifications, context | Complete (awaiting review) |
+| 15 | Visualizations | Complete (in the execution result view and in conversation replies) |
 | 16 | Exports and reports | Complete |
 | 17 | Settings, audit, usage | Complete |
 | 18 | Production deployment | Complete |
 | 19 | Integration, security, release readiness | Complete |
+
+## Module 14: what was implemented
+
+A conversational layer over the existing pipeline. Each message runs, in a background task, through the
+`ConversationOrchestrator`: current permissions, data source, pending clarification, limited context, then Module 09
+understanding, Module 10 generation, Module 11 validation (a new single-use approval), Module 12 execution, Module 13
+answer and the Module 15 chart recommendation. Nothing is skipped and nothing from an earlier turn (approval,
+execution, authorization, result) is reused. Route handlers never generate, validate or run SQL.
+
+- **Sessions**: create (one data source each), list by recent activity, search (titles and message text), rename,
+  archive, restore, delete; private to their owner (`404` for anyone else, administrators included).
+- **Messages**: gap-free ordering under a conversation row lock; idempotent `client_message_id`; one unfinished reply
+  per conversation (partial unique index, `409` otherwise); text validation; per-user rate limit plus the modules' own
+  limits; cancellation honoured only before execution (row lock shared with the orchestrator).
+- **Follow-ups**: rule-based detection; up to 3 earlier completed turns (configurable, 24 h old at most) are given to
+  Module 09 as their stored intents, filtered by the user's current permissions inside Module 09. Never earlier
+  answers, results, SQL or failed turns. No RAG, embeddings or vector store.
+- **Clarifications**: multi-round (3 by default), expiring (60 min), answered keys passed back so a question is never
+  repeated, "ask something else instead".
+- **Status stream**: events stored per reply and served as SSE with replay (`after` / `Last-Event-ID`); the reply
+  continues and is stored whether or not anyone watches.
+- **Recovery**: every failure is a controlled message with a category; unknown execution outcomes are never retried;
+  answer failures keep the result and the answer is regenerated through Module 13 without re-running the query; a
+  sweep marks stuck replies `interrupted` / `execution_outcome_unknown` and expires clarifications.
+- **Retention (Module 17)**: the `conversation_retention_days` setting now exists and acts: deleted conversations are
+  removed at the next sweep, inactive ones after the period; busy conversations are never removed; the audit log is
+  kept and records each removal.
+- **Security and audit**: answer text withheld when the result's delivery is no longer permitted (search too);
+  artifacts resolved per read with current permissions; `ai.chat.use` permission (delegable, granted to
+  Administrator); `chat_events` audit table (append-only) shown in the audit log as source "Conversations"; the
+  message's correlation id is the request id of all module records of the turn; no question text, answers, rows,
+  prompts or credentials in audit or logs.
+- **Frontend**: Conversations page (`/chat`, sidebar item and "Ask a question" on the home page): conversation list
+  with search and management, composer (Enter / Shift+Enter), live progress with cancel, clarification UI, failures
+  with safe actions, and per reply the existing Module 12 result view (with the Module 13 answer, Module 15 charts and
+  Module 16 export) plus a "How this was answered" view of the artifacts. Mobile: the list is a drawer.
+
+### Tables and migration
+
+`chat_sessions`, `chat_messages`, `chat_message_artifacts`, `chat_message_events`, `chat_events`, in
+`2026_12_01_0015_create_conversation_tables.py` (indexes for ownership and recency, a GIN full-text index on message
+content, partial unique indexes for idempotency and one unfinished reply; the `ai.chat.use` permission seeded and
+granted to Administrator; `chat_events` protected by `audit_records_protect`). Upgrade, downgrade and upgrade again
+verified; `alembic check` clean.
+
+### API endpoints (under `/api/v1/chat`)
+
+`GET /options`; `POST /sessions`, `GET /sessions`, `GET|PATCH|DELETE /sessions/{id}`; `POST|GET
+/sessions/{id}/messages`; `GET /messages/{id}`, `GET /messages/{id}/artifacts`, `GET /messages/{id}/events` (SSE),
+`POST /messages/{id}/cancel`, `POST /messages/{id}/regenerate-answer`; `GET /search`.
+
+### Configuration
+
+`CHAT_MAX_MESSAGE_CHARS`, `CHAT_RATE_LIMIT_PER_USER`, `CHAT_CONTEXT_MAX_TURNS`, `CHAT_CONTEXT_MAX_CHARS`,
+`CHAT_CONTEXT_MAX_AGE_MINUTES`, `CHAT_CLARIFICATION_TTL_MINUTES`, `CHAT_MAX_CLARIFICATION_ROUNDS`,
+`CHAT_PROCESSING_TIMEOUT_SECONDS`, `CHAT_SWEEP_INTERVAL_SECONDS`, `CHAT_STREAM_MAX_SECONDS`,
+`CHAT_MAX_SESSIONS_PER_USER` (in both `.env` examples). No new dependencies.
+
+### Changes to earlier modules
+
+- Module 09: `understand(..., conversation=...)` accepts the limited conversation context (filtered by current
+  permissions; extra prompt rules; prompt version suffix `conversation-v1`). Without it, behaviour is unchanged.
+- Module 17: conversation retention is a real setting (the `unavailable` list is empty); audit source
+  "Conversations".
+- Frontend: `ApiClient.openStream` (authenticated SSE), Settings page test fixtures, `ai.chat.use` permission type.
+
+### Commands executed and results (Module 14)
+
+| Command | Result |
+| --- | --- |
+| `pytest -q` (baseline, before changes) with `TEST_DATABASE_URL` (PostgreSQL 16) | **1466 passed, 1 skipped** |
+| `pytest -q` (full run after the changes) | 1527 passed, 4 failed, 1 skipped: the 4 were the migration and model inventories (new tables, head `0015`, permission and revision counts), updated |
+| `pytest tests/database tests/chat` after updating them | **75 + 65 passed** (65 new conversation tests: sessions, messages, pipeline, clarifications, failures, follow-ups, stream, sweep and retention) |
+| Total | **1531 passed, 1 skipped** (the opt-in live AI test) |
+| `alembic upgrade head`, `downgrade 0014`, `upgrade head`, `alembic check` | OK, no drift |
+| `npm run lint`, `npx tsc -b`, `npx vitest run`, `npm run build` | OK; **352 passed** in 45 files (18 new for the Conversations page and the SSE parser) |
+
+### Known limitations (Module 14)
+
+- Replies run as background tasks in the API process (one process, like exports). A restart marks unfinished replies
+  `interrupted` or `execution_outcome_unknown`; nothing is re-run.
+- The status stream's notifications are in-process; the stream also polls the database, so it works but is slower
+  if the reply ran in another process.
+- Follow-up detection is rule-based (English phrasing); an unclassified follow-up is answered as a standalone
+  question.
+- Search hides matches in withheld answers; its total counts only the current page's hidden matches.
+- Not verified here against a live AI provider or company API (mocked in tests, as in earlier modules).
 
 ## Module 19: what was done
 
@@ -47,8 +133,8 @@ result; visualizations; CSV export downloaded (another user gets 404); 24 expect
 secrets; usage totals match (2 executions, 1 succeeded, 1 rejected, 1 row, 1 export, 1 download); then a new
 application instance on the same database still delivers the result, answer, export, settings and stored AI key.
 
-Step 13 ("chat displays answers") is covered by the execution result view on the SQL generation page, which shows
-the answer, metrics and charts. There is no chat (Module 14).
+Step 13 ("chat displays answers") was covered by the execution result view on the SQL generation page. Module 14
+(added later) now shows the same view in conversation replies.
 
 ### Security testing and fixes
 
@@ -124,8 +210,7 @@ No migrations, no new dependencies, no new endpoints.
 
 ### Known limitations and risks
 
-- **No chat interface (Module 14)**: no conversations, follow-ups with context or persisted messages; the Module 17
-  chat retention setting has nothing to act on. Business users ask questions on Administration › SQL generation.
+- (Resolved by Module 14) There was no chat interface at the time of this release pass.
 - After upgrading to this release, results, answers and exports created earlier are withheld once (fingerprints
   were computed with the old formula). Pending approvals expire within minutes.
 - One backend process (in-memory rate limits, approval seals and export runners); large exports run in the API
@@ -148,7 +233,7 @@ Then follow [docs/deployment/PRODUCTION_READINESS.md](docs/deployment/PRODUCTION
 
 ### Next steps
 
-1. Module 14: chat interface (conversations, follow-ups, persisted messages, retention), on the owner's approval.
+1. (Done in Module 14.)
 2. An acceptance test against the real company API and AI provider (readiness checklist section 6).
 3. Before horizontal scaling: shared rate limits and an external export worker.
 
@@ -356,7 +441,7 @@ by permission).
 - The retention runner, like the export worker, runs in the API process.
 - Audit and usage ranges are bounded (366 days; hourly series 14 days); audit records cannot be exported.
 - Cost is never reported because providers do not report prices.
-- Conversation retention is not applicable until conversations are stored (Module 14).
+- Conversation retention was not applicable until Module 14 added conversations.
 
 ## Module 16: what was implemented
 
@@ -547,8 +632,8 @@ no rows, open, update and delete saved, withheld saved visualization, and drill-
 
 ### Known limitations (Module 15)
 
-- Module 14 (chat) is not on `main`; charts appear in the execution result view. The chat can embed
-  `VisualizationPanel` for an execution.
+- Charts appear in the execution result view (and, since Module 14, in conversation replies, which embed the same
+  view).
 - Chart-type switching and local filters are previewed in the browser; the server re-validates the configuration on
   save.
 - Saved visualizations are per user; there is no sharing or dashboard builder (out of scope).

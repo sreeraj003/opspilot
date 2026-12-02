@@ -53,6 +53,7 @@ export type SystemPermission =
   | "ai.sql.execute"
   | "ai.answer.generate"
   | "ai.visualization.use"
+  | "ai.chat.use"
   | "audit.read"
   | "audit.manage"
   | "usage.read";

@@ -11,6 +11,7 @@ from app.models.ai_visualization import AIVisualization, AIVisualizationEvent
 from app.models.application_setting import ApplicationSetting
 from app.models.auth_event import AuthEvent
 from app.models.business_term import BusinessTerm, QuestionUnderstandingEvent
+from app.models.chat import ChatEvent, ChatMessage, ChatMessageArtifact, ChatMessageEvent, ChatSession
 from app.models.connector import ConnectorAuditEvent, ExternalAPIConnector
 from app.models.export_job import ExportEvent, ExportJob
 from app.models.password_reset_token import PasswordResetToken
@@ -49,6 +50,11 @@ __all__ = [
     "AuthorizationState",
     "BusinessIntentRecord",
     "BusinessTerm",
+    "ChatEvent",
+    "ChatMessage",
+    "ChatMessageArtifact",
+    "ChatMessageEvent",
+    "ChatSession",
     "ConnectorAuditEvent",
     "ExportEvent",
     "ExportJob",

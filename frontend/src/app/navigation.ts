@@ -11,6 +11,7 @@ import {
   Home,
   KeyRound,
   MessageSquareText,
+  MessagesSquare,
   ScrollText,
   Settings,
   ShieldCheck,
@@ -50,7 +51,10 @@ export interface NavSection {
 export const navigation: NavSection[] = [
   {
     id: "workspace",
-    items: [{ id: "home", label: "Home", to: "/", icon: Home, end: true }],
+    items: [
+      { id: "home", label: "Home", to: "/", icon: Home, end: true },
+      { id: "chat", label: "Conversations", to: "/chat", icon: MessagesSquare, permission: "ai.chat.use" },
+    ],
   },
   {
     id: "administration",

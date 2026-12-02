@@ -187,7 +187,7 @@ def test_facets_list_sources_and_actions(admin: Admin) -> None:
     facets = admin.ok(admin.get("/admin/audit/facets"))
     names = {s["name"] for s in facets["sources"]}
     assert {"authentication", "access", "schema", "connector", "sql_security", "query_execution", "exports",
-            "administration", "question_understanding", "sql_generation", "answers", "visualizations"} == names
+            "administration", "question_understanding", "sql_generation", "answers", "visualizations", "conversations"} == names
     admin_source = next(s for s in facets["sources"] if s["name"] == "administration")
     assert "settings_updated" in admin_source["actions"] and "permission_denied" in admin_source["actions"]
     assert facets["max_range_days"] == 366

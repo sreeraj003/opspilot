@@ -39,7 +39,6 @@ from app.admin.settings.schemas import (
     SettingProblem,
     SettingSectionRead,
     SettingsValidationResult,
-    UnavailableSetting,
 )
 from app.admin.settings.secrets import AI_API_KEY_SECRETS, InstallationSecretStore, api_key_problem
 from app.ai.config.provider_config import ProviderConfigService
@@ -155,10 +154,7 @@ class InstallationSettingsService:
             credentials=await self._credentials(),
             encryption_configured=self._cipher is not None,
             connectors=await self._connector_summary(),
-            unavailable=[UnavailableSetting(
-                key="conversation_retention_days", label="Conversation retention",
-                reason="OpsPilot has no chat conversations yet (Module 14 is not built), so there is nothing to keep "
-                       "or remove. Query results, answers and exports follow the retention settings above.")],
+            unavailable=[],
             can_manage=can_manage,
         )
 

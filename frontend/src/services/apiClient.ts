@@ -115,6 +115,34 @@ export class ApiClient {
     }
   }
 
+  /**
+   * Opens a long-lived response (Server-Sent Events) with the same authentication as other calls, retrying once
+   * after a refreshed token. No timeout applies: the caller ends it with ``signal``. Errors are thrown as ApiError.
+   */
+  async openStream(path: string, { signal, headers = {} }: { signal?: AbortSignal; headers?: Record<string, string> } = {}): Promise<Response> {
+    const open = () =>
+      this.fetchImpl(this.url(path), {
+        method: "GET",
+        headers: { Accept: "text/event-stream", ...this.headersProvider?.(), ...headers },
+        signal,
+        credentials: "same-origin",
+      });
+    let response: Response;
+    try {
+      response = await open();
+      if (response.status === 401 && this.unauthorizedHandler && (await this.unauthorizedHandler())) response = await open();
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw new ApiError("Unable to reach the OpsPilot AI server.", { status: 0, code: "network_error" });
+    }
+    if (response.ok) return response;
+    const payload = await this.parseBody(response).catch(() => undefined);
+    if (isErrorEnvelope(payload)) {
+      throw new ApiError(payload.error.message, { status: response.status, code: payload.error.code, details: payload.error.details });
+    }
+    throw new ApiError(`The request failed with status ${response.status}.`, { status: response.status, code: "http_error" });
+  }
+
   private async send<T>(path: string, options: RequestOptions): Promise<T> {
     const { method = "GET", body, signal, acceptStatuses = [], headers = {}, withCredentials, anonymous, asBlob } = options;
     const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
