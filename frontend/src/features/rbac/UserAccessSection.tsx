@@ -22,7 +22,7 @@ import {
   useUserRoles,
 } from "@/features/rbac/hooks";
 import { ADMINISTRATOR_ONLY } from "@/features/rbac/keys";
-import { describeNode } from "@/features/rbac/policyBuilder";
+import { describeNode } from "@/features/rbac/policyDraft";
 import type { EffectivePermissions } from "@/types/rbac";
 import { errorMessage } from "@/utils/errors";
 import { formatDate } from "@/utils/format";

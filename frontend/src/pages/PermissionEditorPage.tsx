@@ -23,7 +23,7 @@ import {
   validateDraft,
   type DraftIssue,
   type PolicyDraft,
-} from "@/features/rbac/policyBuilder";
+} from "@/features/rbac/policyDraft";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { ApiError } from "@/services/apiClient";
 import type { PermissionDetail } from "@/types/rbac";
