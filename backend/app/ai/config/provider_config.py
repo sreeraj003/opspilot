@@ -50,6 +50,8 @@ class ProviderConfig:
     missing_settings: tuple[str, ...] = ()
     # Send "response_format": {"type": "json_object"} when a caller asks for JSON (AI_JSON_RESPONSE_FORMAT).
     json_response_format: bool = False
+    # Extra request fields for this provider (for example NVIDIA's chat_template_kwargs).
+    extra_body: dict[str, object] = field(default_factory=dict)
     api_key: SecretStr | None = field(default=None, repr=False)
 
     @property
@@ -110,6 +112,7 @@ class ProviderConfigService:
             is_active=s.ai_provider == ProviderName.NVIDIA.value,
             missing_settings=tuple(missing),
             api_key=s.nvidia_api_key,
+            extra_body=_nvidia_extra_body(s.nvidia_thinking),
             **self._common(),  # type: ignore[arg-type]
         )
 
@@ -135,3 +138,10 @@ class ProviderConfigService:
             api_key=s.openai_compatible_api_key,
             **self._common(),  # type: ignore[arg-type]
         )
+
+
+def _nvidia_extra_body(thinking: str) -> dict[str, object]:
+    """Request fields that switch NVIDIA reasoning models' thinking off or on (NVIDIA_THINKING)."""
+    if thinking == "model_default":
+        return {}
+    return {"chat_template_kwargs": {"enable_thinking": thinking == "on"}}

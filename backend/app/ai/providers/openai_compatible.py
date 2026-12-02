@@ -22,7 +22,15 @@ connection dropped mid-response        ProviderConnectionError       no
 500 and other 5xx                      ProviderUnavailableError      no
 504                                    ProviderTimeoutError          no
 non-JSON or malformed body             ProviderResponseError         no
+no answer text (null/empty content)    ProviderResponseError         no
 =====================================  ============================  =========
+
+Reasoning models (NVIDIA Nemotron, DeepSeek R1, ...) may return their chain of
+thought in ``message.reasoning_content`` / ``message.reasoning`` or as a
+leading ``<think>...</think>`` block in ``content``. Only the answer is ever
+returned: a leading think block is removed, and the reasoning fields are never
+used as the answer. When the model spent its whole output budget thinking
+(``content`` null or empty), the error says so instead of a generic message.
 
 The provider's error body is never returned or logged; only its HTTP status
 and a short, sanitised error type are logged.
@@ -63,6 +71,10 @@ MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 HEALTH_TIMEOUT_SECONDS = 10.0
 _SAFE_TOKEN = re.compile(r"[^A-Za-z0-9_.:/-]")
 _REQUEST_ID_HEADERS = ("x-request-id", "nvcf-reqid", "request-id")
+# Where reasoning models put their chain of thought (never used as the answer).
+_REASONING_FIELDS = ("reasoning_content", "reasoning")
+_THINK_OPEN = re.compile(r"\s*<think>", re.IGNORECASE)
+_THINK_BLOCK = re.compile(r"\A\s*<think>.*?</think>\s*", re.IGNORECASE | re.DOTALL)
 
 
 class OpenAICompatibleProvider(LLMProvider):
@@ -92,6 +104,8 @@ class OpenAICompatibleProvider(LLMProvider):
         }
         if json_output and self.config.json_response_format:
             payload["response_format"] = {"type": "json_object"}
+        for key, value in self.config.extra_body.items():
+            payload.setdefault(key, value)
         response = await self._send(
             "POST",
             f"{base_url}/chat/completions",
@@ -261,10 +275,15 @@ class OpenAICompatibleProvider(LLMProvider):
             raise ProviderResponseError(provider=self.name, http_status=response.status_code)
         choice = choices[0]
         message = choice.get("message")
-        content = message.get("content") if isinstance(message, dict) else None
-        if not isinstance(content, str):
+        if not isinstance(message, dict):
             raise ProviderResponseError(provider=self.name, http_status=response.status_code)
         finish_reason = choice.get("finish_reason")
+        raw_content = message.get("content")
+        if raw_content is not None and not isinstance(raw_content, str):
+            raise ProviderResponseError(provider=self.name, http_status=response.status_code)
+        content = _strip_reasoning(raw_content or "")
+        if not content.strip():
+            raise self._no_answer_error(message, finish_reason, response)
         usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
         input_tokens = _count(usage.get("prompt_tokens"))
         output_tokens = _count(usage.get("completion_tokens"))
@@ -284,6 +303,27 @@ class OpenAICompatibleProvider(LLMProvider):
         )
 
 
+    def _no_answer_error(self, message: dict[str, Any], finish_reason: Any, response: "_Reply") -> ProviderResponseError:
+        reasoned = any(isinstance(message.get(key), str) and message[key].strip() for key in _REASONING_FIELDS) or (
+            isinstance(message.get("content"), str) and _THINK_OPEN.match(message["content"]) is not None
+        )
+        truncated = finish_reason == "length"
+        logger.warning(
+            "AI provider returned no answer text",
+            extra={"event": "ai.provider.empty_answer", "provider": self.name, "finish_reason": _safe_label(finish_reason, 32),
+                   "reasoning_returned": reasoned},
+        )
+        if truncated:
+            text = ("The AI model used up its output token limit before writing an answer"
+                    + (" (it spent them on reasoning)" if reasoned else "")
+                    + ". Raise AI_MAX_OUTPUT_TOKENS, or turn reasoning off for the model.")
+        elif reasoned:
+            text = "The AI model returned only its reasoning and no answer."
+        else:
+            text = "The AI model returned an empty answer."
+        return ProviderResponseError(text, provider=self.name, http_status=response.status_code)
+
+
 # --- helpers --------------------------------------------------------------------------------------
 
 
@@ -294,6 +334,14 @@ class _Reply:
     status_code: int
     headers: httpx.Headers
     body: bytes
+
+
+def _strip_reasoning(content: str) -> str:
+    """The answer without a leading ``<think>...</think>`` block. An unclosed block holds no answer."""
+    stripped = _THINK_BLOCK.sub("", content, count=1)
+    if stripped is content and _THINK_OPEN.match(content):
+        return ""
+    return stripped
 
 
 def _elapsed_ms(started: float) -> int:

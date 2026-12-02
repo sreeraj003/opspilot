@@ -156,11 +156,12 @@ To rotate an environment key, change `.env` and restart the backend; a stored ke
 | `NVIDIA_API_KEY` | empty | NVIDIA API key (secret) |
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | NVIDIA endpoint (https only) |
 | `NVIDIA_MODEL` | empty | NVIDIA model id |
+| `NVIDIA_THINKING` | `off` | Reasoning models (Nemotron): `off` sends `chat_template_kwargs.enable_thinking=false`, `on` sends `true`, `model_default` sends nothing. Thinking counts against the output token limit and can leave no room for the answer |
 | `OPENAI_COMPATIBLE_API_KEY` | empty | Key for another OpenAI-compatible endpoint (secret) |
 | `OPENAI_COMPATIBLE_BASE_URL` | empty | Its base URL up to `/v1`; https (http allowed outside production for a local server) |
 | `OPENAI_COMPATIBLE_MODEL` | empty | Its model id |
 | `AI_TEMPERATURE` | `0.2` | Default temperature (0 to 2) |
-| `AI_MAX_OUTPUT_TOKENS` | `1024` | Default and ceiling for output tokens (1 to 32,768) |
+| `AI_MAX_OUTPUT_TOKENS` | `4096` | Default and ceiling for output tokens (1 to 32,768) |
 | `AI_REQUEST_TIMEOUT_SECONDS` | `60` | Per-attempt timeout (1 to 600) |
 | `AI_MAX_RETRIES` | `2` | Extra attempts for transient failures (0 to 5) |
 | `AI_RETRY_MAX_WAIT_SECONDS` | `20` | Longest wait between attempts, including `Retry-After` (0 to 120) |

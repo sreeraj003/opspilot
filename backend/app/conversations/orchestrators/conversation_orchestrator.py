@@ -38,7 +38,7 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.exceptions.errors import ProviderError
+from app.ai.exceptions.errors import ProviderError, ProviderErrorCategory
 from app.ai.query_execution.policies.failures import ExecutionErrorCategory, ExecutionStatus
 from app.ai.sql_generation.schemas.result import FailureCategory, GenerationStatus
 from app.ai.sql_security.schemas.result import ValidationStatus
@@ -81,6 +81,25 @@ class _Stop(Exception):
         self.message = message or safe_message(failure, activity=activity)
         self.regenerate_answer = regenerate_answer
         super().__init__(failure.value)
+
+
+_PROVIDER_MESSAGES: dict[ProviderErrorCategory, str] = {
+    ProviderErrorCategory.MALFORMED_RESPONSE: "The AI model answered, but its reply could not be used. Try again; if it "
+                                              "keeps happening, ask an administrator to check the AI provider "
+                                              "settings.",
+    ProviderErrorCategory.INVALID_REQUEST: "The AI provider rejected the request. Ask an administrator to check the AI "
+                                           "provider settings.",
+    ProviderErrorCategory.CONFIGURATION: "The AI provider is not set up correctly. Ask an administrator to check the "
+                                         "AI provider settings.",
+    ProviderErrorCategory.AUTHENTICATION: "The AI provider rejected its credentials. Ask an administrator to check the "
+                                          "AI provider settings.",
+    ProviderErrorCategory.RATE_LIMITED: "The AI provider is rate limiting requests. Wait a minute and try again.",
+}
+
+
+def _provider_stop(exc: ProviderError) -> "_Stop":
+    """A provider failure, with a message that says what kind (not every failure is an outage)."""
+    return _Stop(Failure.PROVIDER_UNAVAILABLE, _PROVIDER_MESSAGES.get(exc.category))
 
 
 class _Clarify(Exception):
@@ -335,7 +354,7 @@ class ConversationOrchestrator:
             response = await self._services.understanding.understand(
                 turn.user, request, conversation=turn.context.context if turn.context else None)
         except ProviderError as exc:
-            raise _Stop(Failure.PROVIDER_UNAVAILABLE) from exc
+            raise _provider_stop(exc) from exc
         except NotFoundError as exc:
             raise _Stop(Failure.SCHEMA_UNAVAILABLE) from exc
         except AppError as exc:  # invalid question (SQL text, empty), schema inactive
@@ -365,7 +384,7 @@ class ConversationOrchestrator:
         try:
             result = await self._services.generation.generate_sql(intent, turn.user.id, schema_source_id)
         except ProviderError as exc:
-            raise _Stop(Failure.PROVIDER_UNAVAILABLE) from exc
+            raise _provider_stop(exc) from exc
         except AppError as exc:
             raise _Stop(Failure.SQL_GENERATION_FAILED) from exc
         turn.ids["generation_id"] = str(result.generation_id)
