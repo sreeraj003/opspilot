@@ -122,7 +122,7 @@ def test_replies_describe_only_permitted_data_and_never_contain_figures() -> Non
         assert not any(ch.isdigit() for ch in text.replace("top 5", "")), text
         assert "payroll" not in text.lower() and "salar" not in text.lower()
     overview = general_messages.reply("data_overview", schema, permissions)
-    assert "customer orders" in overview and "products we sell" in overview and "customers" in overview
+    assert "orders, customers and products" in overview
     assert "Who are our top 5 customers?" in overview
     friendly = general_messages.reply("other", schema, permissions, model_reply="Happy to help with that.")
     assert friendly.startswith("Happy to help with that.")
@@ -192,3 +192,19 @@ def test_only_empty_values_are_relaxed() -> None:
     with pytest.raises(ValidationError):  # SQL is still refused wherever it appears
         LLMInterpretation.model_validate_json(json.dumps({**REAL_TOTAL_SALES_REPLY,
                                                           "business_context": "SELECT * FROM sales.orders"}))
+
+
+def test_an_empty_time_object_means_no_period() -> None:
+    # "how r we doing in each region": every time field null instead of "time": null.
+    empty = {k: None for k in ("expression", "kind", "quantity", "year", "month", "quarter", "start_date", "end_date",
+                               "date_table", "date_column")}
+    parsed = LLMInterpretation.model_validate_json(json.dumps({**REAL_TOTAL_SALES_REPLY, "time": empty}))
+    assert parsed.time is None
+    # "which products made us the most profit this year": calendar_year without a year.
+    this_year = {**empty, "expression": "this year", "kind": "calendar_year"}
+    parsed = LLMInterpretation.model_validate_json(json.dumps({**REAL_TOTAL_SALES_REPLY, "time": this_year}))
+    assert parsed.time is not None and parsed.time.kind.value == "this_year"
+    # A real but broken time object is still refused.
+    with pytest.raises(ValidationError):
+        LLMInterpretation.model_validate_json(json.dumps({**REAL_TOTAL_SALES_REPLY,
+                                                          "time": {**empty, "expression": "last month"}}))

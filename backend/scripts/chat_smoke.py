@@ -97,7 +97,8 @@ def main() -> int:
     questions = args.questions or QUESTIONS
 
     _capture_raw_replies()
-    app = create_app(get_settings())
+    # No housekeeping sweep from this process: it must not touch the running app's conversations.
+    app = create_app(get_settings().model_copy(update={"chat_sweep_interval_seconds": 0}))
     with TestClient(app) as client:
         database = app.state.database
 

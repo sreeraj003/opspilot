@@ -414,7 +414,7 @@ def test_greetings_get_a_reply_without_a_model_call(u: Understanding) -> None:
     headers = u.analyst()
     body = u.ok(u.understand("hi", headers))
     assert body["status"] == "conversation" and body["intent"] is None
-    assert body["reply"].startswith("Hello!") and "customer orders" in body["reply"]
+    assert body["reply"].startswith("Hello!") and "orders" in body["reply"]
     assert "payroll" not in body["reply"].lower() and "salar" not in body["reply"].lower()
     assert u.provider.requests == []
     [event] = u.events()

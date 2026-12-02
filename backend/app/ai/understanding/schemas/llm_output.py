@@ -209,3 +209,15 @@ class LLMInterpretation(_LLMModel):
     business_context: ParagraphText | None = None
     clarification: LLMClarification | None = None
     general_message: LLMGeneralMessage | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_time(cls, data: object) -> object:
+        """A ``time`` object with no expression and no kind means "no period" (models write it for undated questions)."""
+        if isinstance(data, dict) and isinstance(data.get("time"), dict):
+            time = data["time"]
+            if not time.get("expression") and not time.get("kind"):
+                data = {**data, "time": None}
+            elif time.get("kind") == "calendar_year" and time.get("year") is None:
+                data = {**data, "time": {**time, "kind": "this_year"}}  # "this year" written as a named year
+        return data
