@@ -122,6 +122,35 @@ describe("ChatPage", () => {
     await waitFor(() => expect(input).toHaveValue(""));
   });
 
+  it("shows the question in the conversation before the server has answered", async () => {
+    let release: (value: Response) => void = () => undefined;
+    const fetchImpl = api({
+      [`POST /api/v1/chat/sessions/${SESSION_ID}/messages`]: () => new Promise<Response>((resolve) => (release = resolve)),
+    });
+    renderRoute(`/chat/${SESSION_ID}`, fetchImpl, chatter);
+    const user = userEvent.setup();
+    const input = await screen.findByLabelText("Your question");
+    await user.type(input, "How many orders per status?{Enter}");
+
+    const list = screen.getByRole("list", { name: "Messages" });
+    expect(await within(list).findByText("How many orders per status?")).toBeInTheDocument();
+    expect(input).toHaveValue("");
+
+    release(jsonResponse({ user_message: makeUserMessage({ id: "u2", sequence_number: 3, content: "How many orders per status?" }), assistant_message: makeReply({ id: "r2", status: "pending" }), replayed: false }, 202));
+    await waitFor(() => expect(posted(fetchImpl, "/messages")).toHaveLength(1));
+  });
+
+  it("puts the question back in the box when it could not be sent", async () => {
+    const fetchImpl = api({
+      [`POST /api/v1/chat/sessions/${SESSION_ID}/messages`]: () => errorResponse(409, "CHAT_SESSION_BUSY", "busy"),
+    });
+    renderRoute(`/chat/${SESSION_ID}`, fetchImpl, chatter);
+    const input = await screen.findByLabelText("Your question");
+    await userEvent.setup().type(input, "Next?{Enter}");
+    await waitFor(() => expect(input).toHaveValue("Next?"));
+    expect(within(screen.getByRole("list", { name: "Messages" })).queryByText("Next?")).not.toBeInTheDocument();
+  });
+
   it("follows a reply's progress over the status stream", async () => {
     let finished = false;
     const fetchImpl = api({

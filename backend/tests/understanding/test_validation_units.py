@@ -241,3 +241,17 @@ def test_column_outside_the_term_is_rejected() -> None:
 def test_output_schema_is_json_serialisable_contract() -> None:
     # The contract the prompt describes parses as-is.
     assert LLMInterpretation.model_validate_json(json.dumps(interpretation())).intent_type == IntentType.METRIC_LOOKUP
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["delivered has the highest order count (300) and returned the lowest (12).", "order count (2,653)",
+     "total sum (₹5,000.50)", "customer count (12%)"],
+)
+def test_a_number_in_brackets_after_a_measure_name_is_prose(text: str) -> None:
+    assert executable_content_problem(text) is None
+
+
+@pytest.mark.parametrize("text", ["count(300)", "COUNT (o.id)", "sum(x)", "count (*)", "round (total, 2)"])
+def test_function_call_syntax_is_still_rejected(text: str) -> None:
+    assert executable_content_problem(text) == "contains code or tool instructions"

@@ -282,6 +282,24 @@ def test_answer_failure_keeps_the_result_and_regenerates_without_executing(chat:
     assert len(chat.g.approvals()) == 1
 
 
+def test_an_error_inside_the_answer_step_is_an_answer_failure_not_a_crash(chat: Chat,
+                                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """The answer step reads rows before it fails; after its rollback the turn must still record the failure."""
+    import app.ai.answers.services.answer_service as answer_module
+
+    _, headers = chat.chatter()
+    session = chat.create(headers)
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise ValueError("an insight could not be built")
+
+    monkeypatch.setattr(answer_module, "build_insights", broken)
+    chat.happy_path()
+    failed = chat.ask(session["id"], QUESTION, headers)
+    assert failed["status"] == "failed" and failed["failure_category"] == "answer_generation_failed", failed
+    assert failed["execution_id"] and failed["actions"]["can_regenerate_answer"] is True
+
+
 def test_regenerating_a_delivered_answer_uses_module_13_limits(chat_factory: Any) -> None:
     chat = chat_factory(ai_answer_max_manual_regenerations=1)
     _, headers = chat.chatter()
