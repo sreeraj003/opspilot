@@ -85,12 +85,13 @@ function policyTables(draft: PolicyDraft): string[] {
 }
 
 function detailsFrom(permission: PermissionDetail): Details {
+  const savedSchema = permission.resource_type === DATA_RESOURCE_TYPE && permission.schema_source_id ? `${SCHEMA_CHOICE}${permission.schema_source_id}` : null;
   return {
     name: permission.name,
     key: permission.key,
     description: permission.description ?? "",
     resourceType: permission.resource_type,
-    resourceChoice: choiceFor(permission.resource_type),
+    resourceChoice: savedSchema ?? choiceFor(permission.resource_type),
     action: permission.action,
     expiresOn: permission.expires_at ? permission.expires_at.slice(0, 10) : "",
     isActive: permission.is_active,
@@ -101,7 +102,7 @@ function detailIssues(details: Details, isNew: boolean): DraftIssue[] {
   const issues: DraftIssue[] = [];
   if (!details.name.trim()) issues.push({ path: "Name", message: "Enter a name." });
   if (isNew && !KEY_PATTERN.test(details.key)) issues.push({ path: "Key", message: "Use lowercase words separated by dots, such as sales.karnataka.view." });
-  if (!details.resourceChoice) issues.push({ path: "Resource", message: "Choose a resource." });
+  if (!details.resourceChoice) issues.push({ path: "Data source", message: "Choose a data source." });
   else if (!RESOURCE_PATTERN.test(details.resourceType)) issues.push({ path: "Resource", message: "Use lowercase letters, digits and underscores." });
   else if (details.resourceType === "system") issues.push({ path: "Resource", message: "'system' is reserved for built-in permissions." });
   if (!KEY_PATTERN.test(details.action)) issues.push({ path: "Action", message: "Use a lowercase action such as view." });
@@ -170,9 +171,10 @@ export function PermissionEditor({ existing }: { existing?: PermissionDetail }) 
   const outline = useSchemaOutline(schemaId ?? "", schemaId !== null);
   const schemaTables = schemaId !== null && outline.data?.schema_id === schemaId ? outline.data.tables : undefined;
 
-  // An existing data permission opens on the imported schema that has every table it names.
+  // An existing data permission opens on its saved data source. Older ones without one open on the
+  // imported schema that has every table they name.
   const needsSchema = (permission: PermissionDetail | undefined, policy: PolicyDraft) =>
-    canReadSchemas && permission?.resource_type === DATA_RESOURCE_TYPE && policyTables(policy).length > 0;
+    canReadSchemas && permission?.resource_type === DATA_RESOURCE_TYPE && !permission.schema_source_id && policyTables(policy).length > 0;
   const [inferring, setInferring] = useState(() => needsSchema(existing, draft));
   const outlines = useQueries({
     queries: (inferring ? schemaList : []).map((schema) => ({
@@ -250,6 +252,7 @@ export function PermissionEditor({ existing }: { existing?: PermissionDetail }) 
       policy_definition: normalized,
       is_active: details.isActive,
       expires_at: expiresAt,
+      schema_source_id: schemaId,
     };
     if (isNew) {
       create.mutate({ ...body, key: details.key }, { onSuccess: (created) => navigate(`/admin/permissions/${created.id}`, { replace: true }) });
@@ -284,7 +287,7 @@ export function PermissionEditor({ existing }: { existing?: PermissionDetail }) 
               <dd className="font-mono text-fg">
                 {details.resourceType} · {details.action}
               </dd>
-              {chosenSchema && <dd className="text-fg-secondary">Tables from {chosenSchema.name}</dd>}
+              {chosenSchema && <dd className="text-fg-secondary">Data source: {chosenSchema.name}</dd>}
             </div>
             <div>
               <dt className="text-fg-muted">Status</dt>
@@ -351,10 +354,10 @@ export function PermissionEditor({ existing }: { existing?: PermissionDetail }) 
           <TextField label="Description (optional)" className="sm:col-span-2" value={details.description} onChange={(event) => set({ description: event.target.value })} />
           <div>
             <label htmlFor="resource-type" className="mb-1.5 block text-sm font-medium text-fg-secondary">
-              Resource
+              Data source
             </label>
             <select id="resource-type" value={details.resourceChoice} onChange={(event) => chooseResource(event.target.value)} className={`${SELECT_CLASSES} w-full`}>
-              {details.resourceChoice === "" && <option value="">Choose a resource…</option>}
+              {details.resourceChoice === "" && <option value="">Choose a data source…</option>}
               {canReadSchemas && (
                 <optgroup label="Imported schemas">
                   {schemaList.map((schema) => (
@@ -390,7 +393,9 @@ export function PermissionEditor({ existing }: { existing?: PermissionDetail }) 
                   ? "Imported schemas could not be loaded. You can still enter table names."
                   : schemas.isSuccess && schemaList.length === 0
                     ? "No schemas are imported yet. Import one under Schemas, or enter table names."
-                    : "Choose an imported schema to pick its tables and columns."}
+                    : isNew
+                      ? "Choose an imported schema to pick its tables and columns."
+                      : "You can switch to another data source at any time; then pick its tables again."}
             </p>
           </div>
           <div>
@@ -414,7 +419,7 @@ export function PermissionEditor({ existing }: { existing?: PermissionDetail }) 
 
       <Card title="Access" description="Build the rule with the form below. No JSON needed.">
         {!details.resourceChoice ? (
-          <p className="text-sm text-fg-muted">Choose a resource above to set what this permission allows.</p>
+          <p className="text-sm text-fg-muted">Choose a data source above to set what this permission allows.</p>
         ) : schemaId !== null && outline.isPending ? (
           <Spinner label="Loading schema tables" />
         ) : (

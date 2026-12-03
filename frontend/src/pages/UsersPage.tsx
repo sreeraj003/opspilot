@@ -20,6 +20,7 @@ import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import type { User, UserSortField, UserStatusFilter } from "@/types/auth";
 import { errorMessage } from "@/utils/errors";
 import { formatDate, formatDateTime } from "@/utils/format";
+import { AccessSteps } from "@/features/rbac/AccessSteps";
 
 export const PAGE_SIZE = 20;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -144,6 +145,7 @@ export function UsersPage() {
   return (
     <div className="space-y-section">
       <PageHeader
+        eyebrow={<AccessSteps current="users" />}
         title="Users"
         description="People who can sign in to this OpsPilot AI installation."
         actions={

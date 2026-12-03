@@ -108,10 +108,8 @@ def test_permissions_and_ownership(visuals: Visuals) -> None:
     _, other = visuals.viewer()
     assert visuals.generate_viz(execution_id, other).status_code == 404  # another user's execution is not revealed
     assert visuals.viz_events("visualization_rejected")[0].error_category == "execution_not_found"
-    _, no_visualize = visuals.viewer(keys=("ai.sql.generate", "ai.sql.validate", "ai.sql.execute"))
-    assert visuals.generate_viz(execution_id, no_visualize).status_code == 403
-    _, no_execute = visuals.viewer(keys=("ai.visualization.use",))
-    assert visuals.generate_viz(execution_id, no_execute).status_code == 403
+    _, no_chat = visuals.viewer(keys=("data_sources.view",))  # charts come with the Chat permission
+    assert visuals.generate_viz(execution_id, no_chat).status_code == 403
     anonymous = visuals.g.client.post("/api/v1/ai/visualizations/generate", json={"execution_id": execution_id})
     assert anonymous.status_code == 401
 

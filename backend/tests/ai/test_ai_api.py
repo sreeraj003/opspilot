@@ -224,23 +224,21 @@ def test_users_without_permissions_are_refused(ai: Ai) -> None:
 
 
 def test_permissions_are_dynamic_and_separate(ai: Ai) -> None:
-    reader = ai.user_with("ai.provider.read")
-    assert ai.get("/ai/providers", headers=reader).status_code == 200
-    assert ai.get("/ai/providers/health", headers=reader).status_code == 200
-    assert ai.post("/ai/providers/test", headers=reader).status_code == 403
-    assert ai.get("/ai/usage", headers=reader).status_code == 403
+    # The AI provider pages belong to the "View monitoring" permission; chat users do not get them.
+    chatter = ai.user_with("chat")
+    assert ai.get("/ai/providers", headers=chatter).status_code == 403
+    assert ai.post("/ai/providers/test", headers=chatter).status_code == 403
 
-    tester = ai.user_with("ai.provider.test")
-    assert ai.ok(ai.post("/ai/providers/test", headers=tester))["status"] == "passed"
-    assert ai.get("/ai/providers", headers=tester).status_code == 403
-
-    usage_reader = ai.user_with("ai.usage.read")
-    assert ai.ok(ai.get("/ai/usage", headers=usage_reader))["total"] == 1
+    monitor = ai.user_with("monitoring.view")
+    assert ai.get("/ai/providers", headers=monitor).status_code == 200
+    assert ai.get("/ai/providers/health", headers=monitor).status_code == 200
+    assert ai.ok(ai.post("/ai/providers/test", headers=monitor))["status"] == "passed"
+    assert ai.ok(ai.get("/ai/usage", headers=monitor))["total"] == 1
 
 
 def test_administrator_role_holds_the_ai_permissions(ai: Ai) -> None:
-    permissions = ai.ok(ai.get("/permissions?search=ai.&resource_type=system"))["items"]
-    assert {p["key"] for p in permissions} >= {"ai.provider.read", "ai.provider.test", "ai.usage.read"}
+    permissions = ai.ok(ai.get("/permissions?search=monitoring&resource_type=system"))["items"]
+    assert {p["key"] for p in permissions} == {"monitoring.view"}
 
 
 def test_no_endpoint_accepts_prompts(ai: Ai) -> None:

@@ -104,6 +104,11 @@ class PermissionDefinition(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin,
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
     # Optional: after this moment the permission grants nothing, wherever it is assigned.
     expires_at: Mapped[datetime | None] = mapped_column()
+    # Data permissions: the imported schema (data source) whose tables the policy names. Saved so the
+    # editor reopens on it and an administrator can switch it later. Informational: the policy decides.
+    schema_source_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("schema_sources.id", ondelete="SET NULL"), index=True
+    )
 
     def __repr__(self) -> str:
         return f"PermissionDefinition(key={self.key!r})"

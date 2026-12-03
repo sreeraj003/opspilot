@@ -4,7 +4,13 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 
 from app.authorization.engine import AuthorizationDecision, EffectiveAccess, Grant, ai_context
-from app.core.authorization import SYSTEM_RESOURCE_TYPE, Permission
+from app.authorization.policy import DATA_RESOURCE_TYPE
+from app.core.authorization import (
+    ADMINISTRATOR_ONLY_PERMISSIONS,
+    SYSTEM_PERMISSION_BY_KEY,
+    SYSTEM_RESOURCE_TYPE,
+    Permission,
+)
 from app.models.rbac import PermissionDefinition, Role
 from app.models.user import User
 from app.schemas.auth import CurrentUser
@@ -51,8 +57,21 @@ def role_read(role: Role, counts: RoleCounts | None = None) -> RoleRead:
     return read
 
 
+DATA_ACCESS_GROUP = "Data access"
+OTHER_ACCESS_GROUP = "Other access"
+
+
+def permission_group(permission: PermissionDefinition) -> str:
+    definition = SYSTEM_PERMISSION_BY_KEY.get(permission.key) if permission.is_system else None
+    if definition is not None:
+        return definition.group.value
+    return DATA_ACCESS_GROUP if permission.resource_type == DATA_RESOURCE_TYPE else OTHER_ACCESS_GROUP
+
+
 def permission_read(permission: PermissionDefinition, counts: tuple[int, int] | None = None) -> PermissionRead:
     read = PermissionRead.model_validate(permission)
+    read.group = permission_group(permission)
+    read.administrator_only = permission.is_system and permission.key in ADMINISTRATOR_ONLY_PERMISSIONS
     if counts is not None:
         read.role_count, read.user_count = counts
     return read

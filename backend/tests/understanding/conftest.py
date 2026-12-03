@@ -131,7 +131,8 @@ class Understanding(Registry):
 
     def analyst(self, *system_keys: str, policy: dict[str, Any] | None = SALES_POLICY, key: str = "sales.view") -> dict[str, str]:
         user_id, headers = self.user("analyst")
-        permission_ids = [self.system_permission_id(k) for k in (system_keys or ("ai.question.understand",))]
+        keys = self.with_capabilities(system_keys or ("ai.question.understand",), policy)
+        permission_ids = [self.system_permission_id(k) for k in keys]
         if policy is not None:
             permission_ids.append(self.create_permission(f"{key}.{self._users}", policy))
         self.assign_role(user_id, self.role_with(f"analyst_{self._users}", *permission_ids))

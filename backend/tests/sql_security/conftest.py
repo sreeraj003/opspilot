@@ -86,7 +86,7 @@ class Guard(SQLGeneration):
                key: str = "sales.view") -> tuple[uuid.UUID, dict[str, str]]:
         """A user with SQL generation and validation (or ``system_keys``) and one data permission."""
         user_id, headers = self.user("analyst")
-        keys = system_keys or ("ai.sql.generate", "ai.sql.validate")
+        keys = self.with_capabilities(system_keys or ("ai.sql.generate", "ai.sql.validate"), policy)
         permission_ids = [self.system_permission_id(k) for k in keys]
         if policy is not None:
             permission_ids.append(self.create_permission(f"{key}.{self._users}", policy))

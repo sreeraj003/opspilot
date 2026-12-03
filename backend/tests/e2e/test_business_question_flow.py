@@ -59,10 +59,8 @@ ANALYST_POLICY: dict[str, Any] = {
     "allow_export": True,
     "allow_sql_view": True,
 }
-ANALYST_KEYS = (
-    "ai.question.understand", "ai.sql.generate", "ai.sql.validate", "ai.sql.execute", "ai.answer.generate",
-    "ai.visualization.use", "ai.sql.result.export",
-)
+# What an analyst role needs, in the permissions an administrator sees.
+ANALYST_KEYS = ("chat", "sql.view", "results.export")
 
 
 class Installation(Rbac):

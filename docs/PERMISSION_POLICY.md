@@ -1,4 +1,35 @@
-# Permission policy format (version 1)
+# Permissions
+
+OpsPilot has two kinds of permissions. Set access up in this order: **Permissions → Roles → Users**.
+
+1. **Built-in permissions** say what people can do. There are eight, grouped by use case:
+
+   | Group | Permission (key) | What it allows |
+   | --- | --- | --- |
+   | Use OpsPilot | Chat (`chat`) | Ask questions in chat and get answers, tables and charts. Covers every step of a question: understanding it, writing, checking and running the SQL, and the answer. |
+   | Use OpsPilot | View SQL (`sql.view`) | See the SQL query behind each answer. |
+   | Use OpsPilot | Export results (`results.export`) | Download results as CSV, Excel or PDF. |
+   | Data sources | View data sources (`data_sources.view`) | See imported schemas, connectors (never credentials) and business terms. |
+   | Data sources | Manage data sources (`data_sources.manage`) | Import and edit schemas, set up and test connectors, edit business terms. |
+   | Monitoring | View monitoring (`monitoring.view`) | Audit log, usage, AI provider status and test. |
+   | Administration | View users and access (`administration.view`) | See users, roles, permissions and settings; check a user's access. |
+   | Administration | Administer OpsPilot (`administration.manage`) | Manage users, roles, permissions and settings. Only the built-in Administrator role has it. |
+
+   Each one grants a fixed set of internal codes (`app.core.authorization.SYSTEM_PERMISSIONS`) that the API routes
+   check. Administrators never see or assign those codes.
+2. **Data permissions** say which data people can ask about: tables, columns, operations and row filters. A data
+   permission remembers the imported schema (data source) its tables came from, and the data source can be changed
+   later on the permission's page.
+
+Chat, View SQL and Export results only ever apply to data the user's data permissions allow. Deny policies can still
+switch export or SQL viewing off (`deny_export`, `deny_sql_view`).
+
+**Upgrading from the fine-grained permissions (migration 0017).** Roles and users keep working: each gets the
+built-in permission that covers what it held (for example `ai.sql.execute` → Chat). View SQL goes to holders of a
+data permission that allowed SQL viewing, and Export results to holders of `ai.sql.result.export` together with a
+data permission that allowed export. The old permissions are revoked and soft-deleted (history is kept).
+
+## Policy format (version 1)
 
 A permission's `policy_definition` describes **what** it allows or denies, as structured JSON data. It is never
 code: there are no expressions, no SQL fragments, and nothing in it is evaluated. Administrators normally build
@@ -17,7 +48,7 @@ their table, value types explicit. The validator lives in `backend/app/authoriza
 | `database_data` | `deny` | `deny_all`, `denied_tables`, `denied_columns`, `excluded_rows`, `deny_export`, `deny_sql_view` |
 | any other type (`reports`, `executive_reports`, …) | `allow` | `allow_export`, `allow_sql_view` |
 | any other type | `deny` | `deny_all`, `deny_export`, `deny_sql_view` |
-| `system` | n/a | Reserved for the ten built-in administration permissions; cannot be created or changed through the API. |
+| `system` | n/a | Reserved for the eight built-in permissions above; cannot be created or changed through the API. |
 
 Every policy has `"version": 1` and `"effect": "allow" | "deny"` (default `allow`). Unknown fields are rejected.
 
@@ -46,7 +77,8 @@ Every policy has `"version": 1` and `"effect": "allow" | "deny"` (default `allow
   data, so there are no write operations.
 - `row_filters`: conditions that **every** visible row must satisfy (AND-combined at the top level). Each top-level
   entry must concern a single table; use a group to allow any of several values.
-- `allow_export`, `allow_sql_view`: default `false`.
+- `allow_export`, `allow_sql_view`: default `false`. Accepted for compatibility but no longer used: exporting and
+  viewing SQL come from the Export results and View SQL permissions.
 
 ### Deny (data)
 
@@ -123,8 +155,8 @@ example `["policy_definition", "row_filters", "0", "operator"]`.
 6. Deny-effect policies are applied after all allows and always win: `deny_all` removes the action, denied tables
    and columns are removed, `excluded_rows` are added as `NOT (...)` conditions to every affected table, and
    `deny_export` / `deny_sql_view` switch those flags off.
-7. Administrator-only system permissions (`users:manage`, `settings:manage`, `roles:manage`, `permissions:manage`,
-   `access:assign`) count only through the built-in **Administrator** role. Administrators get **no implicit data
+7. The administrator-only permission `administration.manage` (users, settings, roles, permissions, access
+   assignment) counts only through the built-in **Administrator** role. Administrators get **no implicit data
    access**: reading business data always needs an explicit data permission.
 
 The result is a structured `AuthorizationDecision` (`allowed`, `decision_reason`, `allowed_tables`,

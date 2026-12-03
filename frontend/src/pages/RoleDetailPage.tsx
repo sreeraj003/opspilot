@@ -12,7 +12,7 @@ import { usePermissions } from "@/features/permissions/permissionsContext";
 import { ActiveBadge, Card, SearchInput, SystemTag } from "@/features/rbac/components";
 import { useDebounced } from "@/hooks/useDebounced";
 import { formatEventType } from "@/utils/format";
-import { ADMINISTRATOR_ONLY } from "@/features/rbac/keys";
+import { ADMINISTRATOR_ONLY, groupHint, groupPermissions } from "@/features/rbac/keys";
 import { usePermissionList, useRole, useSetRoleActive, useDeleteRole, useSetRolePermissions, useUpdateRole } from "@/features/rbac/hooks";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { ApiError } from "@/services/apiClient";
@@ -133,19 +133,26 @@ export function RolePermissionsEditor({ role, canManage }: { role: RoleDetail; c
         role.permissions.length === 0 ? (
           <p className="text-sm text-fg-muted">This role has no permissions yet.</p>
         ) : (
-          <ul className="divide-y divide-line-subtle text-sm" aria-label="Assigned permissions">
-            {role.permissions.map((p) => (
-              <li key={p.id} className="flex items-start justify-between gap-4 py-2.5">
-                <div>
-                  <Link to={`/admin/permissions/${p.id}`} className="font-medium text-fg hover:underline">
-                    {p.name}
-                  </Link>
-                  <p className="font-mono text-xs text-fg-muted">{p.key}</p>
-                </div>
-                {!p.is_active && <ActiveBadge active={false} />}
-              </li>
+          <div className="space-y-4" aria-label="Assigned permissions">
+            {groupPermissions(role.permissions).map(({ group, items }) => (
+              <section key={group} aria-label={group}>
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">{group}</h3>
+                <ul className="divide-y divide-line-subtle text-sm">
+                  {items.map((p) => (
+                    <li key={p.id} className="flex items-start justify-between gap-4 py-2.5">
+                      <div>
+                        <Link to={`/admin/permissions/${p.id}`} className="font-medium text-fg hover:underline">
+                          {p.name}
+                        </Link>
+                        {p.description && <p className="text-xs text-fg-muted">{p.description}</p>}
+                      </div>
+                      {!p.is_active && <ActiveBadge active={false} />}
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ))}
-          </ul>
+          </div>
         )
       ) : (
         <div className="space-y-4">
@@ -157,30 +164,38 @@ export function RolePermissionsEditor({ role, canManage }: { role: RoleDetail; c
           ) : catalog.data.items.length === 0 ? (
             <p className="text-sm text-fg-muted">No permissions match.</p>
           ) : (
-            <ul className="max-h-96 divide-y divide-line-subtle overflow-y-auto rounded-control border border-line text-sm">
-              {catalog.data.items.map((p) => {
-                const reserved = ADMINISTRATOR_ONLY.has(p.key);
-                return (
-                  <li key={p.id} className="px-3 py-2">
-                    <label className="flex items-start gap-3">
-                      <input
-                        type="checkbox"
-                        className="mt-1 h-4 w-4"
-                        checked={selected.has(p.id)}
-                        disabled={reserved}
-                        onChange={() => toggle(p.id)}
-                        aria-label={p.name}
-                      />
-                      <span>
-                        <span className="font-medium text-fg">{p.name}</span>
-                        <span className="block font-mono text-xs text-fg-muted">{p.key}</span>
-                        {reserved && <span className="block text-xs text-fg-muted">Only the Administrator role grants this.</span>}
-                      </span>
-                    </label>
-                  </li>
-                );
-              })}
-            </ul>
+            <div className="max-h-[32rem] space-y-4 overflow-y-auto rounded-control border border-line p-3 text-sm">
+              {groupPermissions(catalog.data.items).map(({ group, items }) => (
+                <fieldset key={group}>
+                  <legend className="text-xs font-semibold uppercase tracking-wide text-fg-muted">{group}</legend>
+                  {groupHint(group) && <p className="text-xs text-fg-muted">{groupHint(group)}</p>}
+                  <ul className="mt-1 divide-y divide-line-subtle">
+                    {items.map((p) => {
+                      const reserved = p.administrator_only ?? ADMINISTRATOR_ONLY.has(p.key);
+                      return (
+                        <li key={p.id} className="py-2">
+                          <label className="flex items-start gap-3">
+                            <input
+                              type="checkbox"
+                              className="mt-1 h-4 w-4"
+                              checked={selected.has(p.id)}
+                              disabled={reserved}
+                              onChange={() => toggle(p.id)}
+                              aria-label={p.name}
+                            />
+                            <span>
+                              <span className="font-medium text-fg">{p.name}</span>
+                              {p.description && <span className="block text-xs text-fg-muted">{p.description}</span>}
+                              {reserved && <span className="block text-xs text-fg-muted">Only the Administrator role grants this.</span>}
+                            </span>
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </fieldset>
+              ))}
+            </div>
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-fg-secondary">

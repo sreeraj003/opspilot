@@ -39,6 +39,7 @@ from app.authorization.policy import (
 from app.core.authorization import (
     ADMINISTRATOR_ONLY_PERMISSIONS,
     ADMINISTRATOR_ROLE_KEY,
+    LEGACY_PERMISSION_KEYS,
     SYSTEM_RESOURCE_TYPE,
 )
 from app.core.exceptions import ConflictError, InvalidInputError, NotFoundError, PermissionDeniedError
@@ -53,6 +54,7 @@ from app.models.rbac import (
     UserPermission,
     UserRole,
 )
+from app.models.schema_registry import SchemaSource
 from app.models.user import User
 from app.repositories.base_repository import Page
 from app.repositories.rbac_repository import (
@@ -331,6 +333,13 @@ class RbacService:
             self._ensure_assignable(permission)
         return permissions
 
+    async def _check_schema_source(self, schema_source_id: uuid.UUID | None) -> None:
+        if schema_source_id is None:
+            return
+        source = await self._session.get(SchemaSource, schema_source_id)
+        if source is None or source.deleted_at is not None:
+            raise InvalidInputError("The chosen data source does not exist or was deleted.")
+
     @staticmethod
     def _ensure_assignable(permission: PermissionDefinition) -> None:
         if permission.key in ADMINISTRATOR_ONLY_PERMISSIONS:
@@ -372,6 +381,9 @@ class RbacService:
         policy = self.validate_policy(data.resource_type, data.policy_definition)
         try:
             async with transaction(self._session):
+                await self._check_schema_source(data.schema_source_id)
+                if data.key in LEGACY_PERMISSION_KEYS:
+                    raise ConflictError("This key is reserved for a built-in permission.")
                 if await self._permissions.key_taken(data.key):
                     raise ConflictError("A permission with this key already exists.")
                 permission = await self._permissions.create(
@@ -383,6 +395,7 @@ class RbacService:
                     policy_definition=policy,
                     is_active=data.is_active,
                     expires_at=data.expires_at,
+                    schema_source_id=data.schema_source_id,
                     is_system=False,
                 )
                 await self._record(
@@ -413,6 +426,8 @@ class RbacService:
             permission = await self._permission(permission_id, for_update=True)
             if permission.is_system:
                 raise ConflictError("Built-in system permissions cannot be changed.")
+            if changes.get("schema_source_id") is not None:
+                await self._check_schema_source(changes["schema_source_id"])
             resource_type = changes.get("resource_type", permission.resource_type)
             if "policy_definition" in changes or "resource_type" in changes:
                 changes["policy_definition"] = self.validate_policy(

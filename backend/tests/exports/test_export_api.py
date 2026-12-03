@@ -136,21 +136,15 @@ def test_export_permission_is_separate_from_view_permission(exports: Exports) ->
     assert exports.g.ok(exports.g.get("/exports/options", headers=headers))["can_export"] is False
     assert exports.g.get("/exports", headers=headers).status_code == 403
 
-    # The system permission without the data permission's export flag is not enough either.
-    no_data_export = exports.exporter(policy={**EXPORT_POLICY, "allow_export": False})
+    # The Export results permission is not enough when a data restriction denies exporting.
+    no_data_export = exports.exporter()
     _, headers, execution_id = exports.result(user=no_data_export)
+    exports.revoke_export()
     response = exports.create(headers, source_type="query_result", format="xlsx", execution_id=execution_id)
     assert response.status_code == 403 and response.json()["error"]["code"] == "EXPORT_DATA_NOT_PERMITTED"
     assert exports.events("export_denied")[-1].details["reason"] == "data_export_not_allowed"
     assert exports.jobs() == [] and exports.files() == []
 
-    # Answers and charts need their own permissions too.
-    no_viz = exports.exporter(keys=tuple(k for k in EXPORT_KEYS if k != "ai.visualization.use"))
-    _, headers, execution_id = exports.result(user=no_viz)
-    response = exports.create(headers, source_type="visualization", format="png", execution_id=execution_id)
-    assert response.status_code == 403
-    options = exports.g.ok(exports.g.get("/exports/options", headers=headers))
-    assert "visualization" not in [s["source_type"] for s in options["sources"]]
     # Even an administrator cannot export another user's execution: it is not theirs (404, never 403).
     assert exports.g.post("/exports", {"source_type": "query_result", "format": "csv",
                                        "execution_id": execution_id}).status_code == 404
@@ -216,7 +210,7 @@ def test_system_permission_removed_before_download(exports: Exports) -> None:
     user_id, headers, execution_id = exports.result()
     job = exports.created(headers, source_type="query_result", format="csv", execution_id=execution_id)
     exports.g.api.sql("DELETE FROM role_permissions WHERE permission_id = (SELECT id FROM permissions WHERE key = "
-                      "'ai.sql.result.export') AND role_id IN (SELECT role_id FROM user_roles WHERE user_id = :u)",
+                      "'results.export') AND role_id IN (SELECT role_id FROM user_roles WHERE user_id = :u)",
                       u=user_id)
     exports.g.api.sql("UPDATE authorization_state SET revision = revision + 1")
     response = exports.download(job["export_id"], headers)

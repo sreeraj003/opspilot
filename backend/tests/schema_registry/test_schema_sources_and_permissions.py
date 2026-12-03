@@ -120,12 +120,9 @@ def test_schema_permissions_are_seeded_and_granted_to_administrators(registry: R
     keys = {
         p["key"] for p in registry.ok(registry.get("/permissions?resource_type=system&limit=100"))["items"]
     }
-    assert {
-        "schema.read", "schema.create", "schema.update", "schema.delete", "schema.import", "schema.export",
-        "schema.relationship.manage",
-    } <= keys
+    assert {"data_sources.view", "data_sources.manage"} <= keys
     admin_role = registry.ok(registry.get(f"/roles/{registry.role_id('administrator')}"))
-    assert {"schema.read", "schema.relationship.manage"} <= {p["key"] for p in admin_role["permissions"]}
+    assert {"data_sources.view", "data_sources.manage"} <= {p["key"] for p in admin_role["permissions"]}
 
 
 def test_every_schema_endpoint_requires_authentication(registry: Registry) -> None:
@@ -148,50 +145,35 @@ def test_users_without_schema_permissions_are_refused(registry: Registry) -> Non
     assert registry.post("/schemas", {"name": "X", "database_type": "postgresql"}, headers=nobody).status_code == 403
 
 
-def test_each_action_needs_its_own_permission(registry: Registry) -> None:
+def test_viewing_and_managing_data_sources_are_separate(registry: Registry) -> None:
     schema = registry.imported_schema()
     schema_id = schema["id"]
     outline = registry.outline(schema_id)
     orders = outline["sales.orders"]
-    customers = outline["sales.customers"]
     relationship_id = registry.ok(registry.get(f"/schemas/{schema_id}/relationships"))["items"][0]["id"]
 
-    reader = registry.user_with("schema.read", name="reader")
+    reader = registry.user_with("data_sources.view", name="reader")
     assert registry.get("/schemas", headers=reader).status_code == 200
     assert registry.get(f"/schemas/{schema_id}/summary", headers=reader).status_code == 200
-    assert registry.get(f"/schemas/{schema_id}/export", headers=reader).status_code == 403
+    assert registry.get(f"/schemas/{schema_id}/export", headers=reader).status_code == 200
     assert registry.patch(f"/schemas/{schema_id}", {"description": "x"}, headers=reader).status_code == 403
     assert registry.post(f"/tables/{orders['id']}/columns", {"column_name": "x", "data_type": "text"}, headers=reader).status_code == 403
     assert registry.delete(f"/tables/{orders['id']}", headers=reader).status_code == 403
     assert registry.import_document(schema_id, orders_document(), dry_run=True, headers=reader).status_code == 403
     assert registry.delete(f"/relationships/{relationship_id}", headers=reader).status_code == 403
+    assert registry.post("/schemas", {"name": "Other", "database_type": "oracle"}, headers=reader).status_code == 403
 
-    editor = registry.user_with("schema.read", "schema.update", name="editor")
+    chatter = registry.user_with("chat", name="chatter")
+    assert registry.get("/schemas", headers=chatter).status_code == 403
+
+    manager = registry.user_with("data_sources.manage", name="manager")
+    assert registry.get("/schemas", headers=manager).status_code == 200  # managing includes viewing
     note = registry.ok(
-        registry.post(f"/tables/{orders['id']}/columns", {"column_name": "note", "data_type": "text"}, headers=editor), 201
+        registry.post(f"/tables/{orders['id']}/columns", {"column_name": "note", "data_type": "text"}, headers=manager), 201
     )
-    assert registry.patch(f"/columns/{note['id']}", {"description": "Free text"}, headers=editor).status_code == 200
-    assert registry.delete(f"/columns/{note['id']}", headers=editor).status_code == 403
-    assert registry.post("/schemas", {"name": "Other", "database_type": "oracle"}, headers=editor).status_code == 403
-    relationship = {
-        "source_table_id": customers["id"], "source_column_id": customers["columns"]["name"]["id"],
-        "target_table_id": orders["id"], "target_column_id": orders["columns"]["placed_at"]["id"],
-        "relationship_type": "one_to_many",
-    }
-    assert registry.post(f"/schemas/{schema_id}/relationships", relationship, headers=editor).status_code == 403
-
-    creator = registry.user_with("schema.create", name="creator")
-    assert registry.post("/schemas", {"name": "Other", "database_type": "oracle"}, headers=creator).status_code == 201
-    assert registry.get("/schemas", headers=creator).status_code == 403  # creating does not imply reading
-
-    exporter = registry.user_with("schema.export", name="exporter")
-    assert registry.get(f"/schemas/{schema_id}/export", headers=exporter).status_code == 200
-
-    importer = registry.user_with("schema.import", name="importer")
-    assert registry.import_document(schema_id, orders_document(), dry_run=True, headers=importer).status_code == 200
-
-    deleter = registry.user_with("schema.delete", name="deleter")
-    assert registry.delete(f"/relationships/{relationship_id}", headers=deleter).status_code == 403
-    manager = registry.user_with("schema.relationship.manage", name="manager")
+    assert registry.patch(f"/columns/{note['id']}", {"description": "Free text"}, headers=manager).status_code == 200
+    assert registry.delete(f"/columns/{note['id']}", headers=manager).status_code == 204
+    assert registry.post("/schemas", {"name": "Other", "database_type": "oracle"}, headers=manager).status_code == 201
+    assert registry.import_document(schema_id, orders_document(), dry_run=True, headers=manager).status_code == 200
     assert registry.delete(f"/relationships/{relationship_id}", headers=manager).status_code == 204
-    assert registry.delete(f"/tables/{orders['id']}", headers=deleter).status_code == 204
+    assert registry.delete(f"/tables/{orders['id']}", headers=manager).status_code == 204

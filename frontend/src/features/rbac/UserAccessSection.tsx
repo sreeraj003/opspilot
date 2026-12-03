@@ -21,7 +21,7 @@ import {
   useUserPermissions,
   useUserRoles,
 } from "@/features/rbac/hooks";
-import { ADMINISTRATOR_ONLY } from "@/features/rbac/keys";
+import { ADMINISTRATOR_ONLY, groupPermissions } from "@/features/rbac/keys";
 import { describeNode } from "@/features/rbac/policyDraft";
 import type { EffectivePermissions } from "@/types/rbac";
 import { errorMessage } from "@/utils/errors";
@@ -75,7 +75,7 @@ function AssignPermissionForm({ userId, assigned }: { userId: string; assigned: 
   const [permissionId, setPermissionId] = useState("");
   const [type, setType] = useState<"grant" | "deny">("grant");
   const [expires, setExpires] = useState("");
-  const options = permissions.data?.items.filter((p) => !assigned.has(p.id) && !ADMINISTRATOR_ONLY.has(p.key)) ?? [];
+  const options = permissions.data?.items.filter((p) => !assigned.has(p.id) && !(p.administrator_only ?? ADMINISTRATOR_ONLY.has(p.key))) ?? [];
   return (
     <form
       className="mt-4 space-y-2 border-t border-line-subtle pt-4"
@@ -91,10 +91,14 @@ function AssignPermissionForm({ userId, assigned }: { userId: string; assigned: 
       <div className="flex flex-wrap items-end gap-2">
         <select aria-label="Permission" value={permissionId} onChange={(event) => setPermissionId(event.target.value)} className={`${SELECT_CLASSES} min-w-48 flex-1`}>
           <option value="">{permissions.isPending ? "Loading permissions…" : "Choose a permission…"}</option>
-          {options.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name} ({p.key})
-            </option>
+          {groupPermissions(options).map(({ group, items }) => (
+            <optgroup key={group} label={group}>
+              {items.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
         <select aria-label="Grant or deny" value={type} onChange={(event) => setType(event.target.value as "grant" | "deny")} className={SELECT_CLASSES}>

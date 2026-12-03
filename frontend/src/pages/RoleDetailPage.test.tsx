@@ -14,7 +14,7 @@ import { createTestContext, jsonResponse, makeAdmin, makeCurrentUser, renderRout
 const admin = makeAdmin();
 const EXPORT_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const exportPermission = makePermission({ id: EXPORT_ID, key: "reports.export", name: "Export reports", resource_type: "reports", action: "export" });
-const reserved = makePermission({ id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", key: "roles:manage", name: "Manage roles", resource_type: "system", is_system: true });
+const reserved = makePermission({ id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", key: "administration.manage", name: "Administer OpsPilot", resource_type: "system", is_system: true, group: "Administration", administrator_only: true });
 
 describe("RoleDetailPage", () => {
   it("assigns permissions to a role after reviewing the change", async () => {
@@ -26,12 +26,12 @@ describe("RoleDetailPage", () => {
     });
     renderRoute(`/admin/roles/${ROLE_ID}`, fetchImpl, admin);
 
-    expect(await screen.findByRole("list", { name: "Assigned permissions" })).toHaveTextContent("View Karnataka sales");
+    expect(await screen.findByLabelText("Assigned permissions")).toHaveTextContent("View Karnataka sales");
     await user.click(screen.getByRole("button", { name: "Edit permissions" }));
     await user.click(await screen.findByRole("checkbox", { name: "Export reports" }));
     await user.click(screen.getByRole("checkbox", { name: "View Karnataka sales" }));
     // Administrator-only permissions cannot be given to other roles.
-    expect(screen.getByRole("checkbox", { name: "Manage roles" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Administer OpsPilot" })).toBeDisabled();
     expect(screen.getByText("1 to add, 1 to remove")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Review changes" }));

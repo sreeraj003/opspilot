@@ -65,7 +65,7 @@ def test_sql_is_hidden_without_sql_view(guard: Guard) -> None:
 
 
 def test_validate_requires_the_validate_permission(guard: Guard) -> None:
-    user_id, headers = guard.member("ai.sql.generate")
+    user_id, headers = guard.member("data_sources.view")  # validating comes with the Chat permission
     assert guard.validate(guard.stored_generation(user_id, GOOD_SQL), headers).status_code == 403
 
 

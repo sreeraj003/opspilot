@@ -35,7 +35,7 @@ describe("PermissionEditorPage", () => {
     const { router } = renderRoute("/admin/permissions/new", fetchImpl, admin);
 
     await user.type(await screen.findByLabelText("Name"), "View Karnataka sales");
-    await user.selectOptions(screen.getByLabelText("Resource"), MANUAL_DATA);
+    await user.selectOptions(screen.getByLabelText("Data source"), MANUAL_DATA);
     const key = screen.getByLabelText("Key");
     await user.clear(key);
     await user.type(key, "sales.karnataka.view");
@@ -65,6 +65,7 @@ describe("PermissionEditorPage", () => {
       action: "view",
       is_active: true,
       expires_at: null,
+      schema_source_id: null,
       policy_definition: {
         version: 1,
         effect: "allow",
@@ -84,7 +85,7 @@ describe("PermissionEditorPage", () => {
     renderRoute("/admin/permissions/new", fetchImpl, admin);
 
     await user.type(await screen.findByLabelText("Name"), "South sales");
-    await user.selectOptions(screen.getByLabelText("Resource"), MANUAL_DATA);
+    await user.selectOptions(screen.getByLabelText("Data source"), MANUAL_DATA);
     await user.type(screen.getByLabelText("Allowed tables"), "sales{Enter}");
     await user.click(screen.getByLabelText("All columns of sales"));
     await user.click(screen.getByRole("button", { name: "Add group" }));
@@ -116,9 +117,9 @@ describe("PermissionEditorPage", () => {
 
     let problems = await screen.findByRole("list", { name: "Problems" });
     expect(within(problems).getByText("Enter a name.")).toBeInTheDocument();
-    expect(within(problems).getByText("Choose a resource.")).toBeInTheDocument();
+    expect(within(problems).getByText("Choose a data source.")).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByLabelText("Resource"), MANUAL_DATA);
+    await user.selectOptions(screen.getByLabelText("Data source"), MANUAL_DATA);
     await user.click(screen.getByRole("button", { name: "Review" }));
     problems = await screen.findByRole("list", { name: "Problems" });
     expect(within(problems).getByText("Add at least one table.")).toBeInTheDocument();
@@ -146,7 +147,7 @@ describe("PermissionEditorPage", () => {
     renderRoute("/admin/permissions/new", fetchImpl, admin);
 
     await user.type(await screen.findByLabelText("Name"), "Sales");
-    await user.selectOptions(screen.getByLabelText("Resource"), MANUAL_DATA);
+    await user.selectOptions(screen.getByLabelText("Data source"), MANUAL_DATA);
     await user.type(screen.getByLabelText("Allowed tables"), "sales{Enter}");
     await user.click(screen.getByLabelText("All columns of sales"));
     await user.click(screen.getByRole("button", { name: "Review" }));
@@ -167,15 +168,16 @@ describe("PermissionEditorPage", () => {
 
     expect(await screen.findByLabelText("Row filter 1 value")).toHaveValue("Karnataka");
     expect(screen.getByLabelText("Key")).toBeDisabled();
-    await user.click(screen.getByLabelText("Allow exporting results"));
+    expect(screen.queryByLabelText("Allow exporting results")).not.toBeInTheDocument(); // a separate permission now
+    await user.clear(screen.getByLabelText("Row filter 1 value"));
+    await user.type(screen.getByLabelText("Row filter 1 value"), "Kerala");
     await user.click(screen.getByRole("button", { name: "Review" }));
     await user.click(await screen.findByRole("button", { name: "Save permission" }));
 
     expect(await screen.findByText(/Permission saved/)).toBeInTheDocument();
     const patch = bodyOf(fetchImpl, "PATCH", `/permissions/${PERMISSION_ID}`);
     expect(patch.key).toBeUndefined();
-    expect(patch.policy_definition.allow_export).toBe(true);
-    expect(patch.policy_definition.row_filters).toEqual([{ column: "sales.region", operator: "equals", value: "Karnataka" }]);
+    expect(patch.policy_definition.row_filters).toEqual([{ column: "sales.region", operator: "equals", value: "Kerala" }]);
   });
 
   it("picks tables from an imported schema, all selected by default", async () => {
@@ -185,7 +187,7 @@ describe("PermissionEditorPage", () => {
 
     await user.type(await screen.findByLabelText("Name"), "Sales DB");
     await screen.findByRole("option", { name: "Sales DB" });
-    await user.selectOptions(screen.getByLabelText("Resource"), `schema:${SCHEMA_ID}`);
+    await user.selectOptions(screen.getByLabelText("Data source"), `schema:${SCHEMA_ID}`);
 
     const tables = await screen.findByRole("group", { name: "Allowed tables" });
     expect(within(tables).getByLabelText("sales.customers")).toBeChecked();
@@ -205,7 +207,7 @@ describe("PermissionEditorPage", () => {
     await user.type(screen.getByLabelText("Row filter 1 value"), "7");
     await user.click(screen.getByRole("button", { name: "Review" }));
 
-    expect(await screen.findByText("Tables from Sales DB")).toBeInTheDocument();
+    expect(await screen.findByText("Data source: Sales DB")).toBeInTheDocument();
     const body = bodyOf(fetchImpl, "POST", "/validate-policy");
     expect(body.resource_type).toBe("database_data");
     expect(body.policy_definition).toMatchObject({
@@ -232,7 +234,7 @@ describe("PermissionEditorPage", () => {
     renderRoute(`/admin/permissions/${PERMISSION_ID}`, fetchImpl, admin);
 
     const tables = await screen.findByRole("group", { name: "Allowed tables" });
-    expect(screen.getByLabelText("Resource")).toHaveValue(`schema:${SCHEMA_ID}`);
+    expect(screen.getByLabelText("Data source")).toHaveValue(`schema:${SCHEMA_ID}`);
     // The existing bare table name keeps matching its registry table; nothing else is added.
     expect(within(tables).getByLabelText("sales.orders")).toBeChecked();
     expect(within(tables).getByLabelText("sales.customers")).not.toBeChecked();

@@ -451,7 +451,7 @@ pass the SQL security guard (below) first.
 Under **Administration → SQL generation**, pick a schema and ask a question. OpsPilot interprets it, generates SQL
 from the stored interpretation using only the registered tables and columns you may see, validates it with SQLGlot
 and shows it as "Generated — Awaiting Security Validation", with tables, columns, joins and assumptions. The SQL
-text is shown only when your data permission allows viewing SQL (`allow_sql_view`).
+text is shown only when you have the **View SQL** permission.
 
 | Endpoint (under `/api/v1`) | Permission | Purpose |
 | --- | --- | --- |

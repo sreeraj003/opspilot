@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.api.deps import RbacServiceDep, require_permission
-from app.api.presenters import role_read
+from app.api.presenters import permission_group, role_read
 from app.core.authorization import Permission
 from app.repositories.base_repository import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from app.repositories.rbac_repository import CatalogQuery, StatusFilter
@@ -74,8 +74,13 @@ async def get_role(role_id: uuid.UUID, _: CanReadRoles, service: RbacServiceDep)
         **role_read(data.role, data.counts).model_dump(),
         permissions=[
             RolePermissionRead(
-                **{field: getattr(permission, field) for field in RolePermissionRead.model_fields if field != "assigned_at"},
+                **{
+                    field: getattr(permission, field)
+                    for field in RolePermissionRead.model_fields
+                    if field not in ("assigned_at", "group")
+                },
                 assigned_at=assignment.assigned_at,
+                group=permission_group(permission),
             )
             for assignment, permission in data.permissions
         ],

@@ -10,7 +10,7 @@ from sqlalchemy import event
 from app.authorization.cache import AuthorizationCache
 from app.authorization.engine import AuthorizationEngine
 from app.models.user import User
-from tests.rbac.conftest import SALES_VIEW, Rbac
+from tests.rbac.conftest import Rbac
 
 pytestmark = pytest.mark.postgres
 
@@ -37,8 +37,9 @@ def test_ai_context_contains_the_effective_permissions(rbac: Rbac) -> None:
     table = context["data_access"][0]["tables"][0]
     assert table["row_filter"]["value"] == "Karnataka"
     assert table["operations"] == ["aggregate", "read"]
+    # Exporting and viewing SQL are separate permissions (Export results, View SQL), not data policy flags.
     assert table["allow_export"] is False and context["sql_view_allowed"] is False
-    assert context["export_allowed"] is True  # through the executive reports permission
+    assert context["export_allowed"] is False
     assert isinstance(context["policy_revision"], int) and context["policy_revision"] > 0
     assert context["is_authorization_token"] is False
     # The authenticated user can read their own context over HTTP.
@@ -109,10 +110,11 @@ def test_ai_context_excludes_revoked_and_expired_permissions(rbac: Rbac) -> None
 def test_ai_context_reflects_permission_updates(rbac: Rbac) -> None:
     user_id, _ = rbac.user()
     permission = rbac.create_permission("sales.view")
-    rbac.assign_role(user_id, rbac.role_with("analyst", permission))
+    role = rbac.role_with("analyst", permission)
+    rbac.assign_role(user_id, role)
     before = rbac.ai_context(user_id)
 
-    rbac.ok(rbac.patch(f"/permissions/{permission}", {"policy_definition": {**SALES_VIEW, "allow_sql_view": True}}))
+    rbac.grant_role_permissions(role, rbac.system_permission_id("sql.view"))
     after = rbac.ai_context(user_id)
 
     assert after["policy_revision"] > before["policy_revision"]

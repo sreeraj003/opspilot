@@ -143,6 +143,9 @@ class PermissionCreate(BaseModel):
     )
     is_active: bool = True
     expires_at: datetime | None = None
+    schema_source_id: uuid.UUID | None = Field(
+        default=None, description="Data permissions: the imported schema (data source) the tables come from."
+    )
 
     @field_validator("expires_at")
     @classmethod
@@ -160,6 +163,7 @@ class PermissionUpdate(BaseModel):
     policy_definition: dict[str, Any] | None = None
     is_active: bool | None = None
     expires_at: datetime | None = None
+    schema_source_id: uuid.UUID | None = None
 
     @field_validator("expires_at")
     @classmethod
@@ -183,6 +187,11 @@ class PermissionRead(PermissionSummary):
     description: str | None
     policy_definition: dict[str, Any]
     expires_at: datetime | None
+    schema_source_id: uuid.UUID | None = None
+    # Use-case group shown in the admin screens ("Use OpsPilot", "Data access", ...).
+    group: str = ""
+    # Granted only through the built-in Administrator role.
+    administrator_only: bool = False
     role_count: int = 0
     user_count: int = 0
     created_at: datetime
@@ -204,6 +213,7 @@ class PermissionDetail(PermissionRead):
 class RolePermissionRead(PermissionSummary):
     description: str | None
     assigned_at: datetime
+    group: str = ""
 
 
 class RoleDetail(RoleRead):
