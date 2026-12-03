@@ -323,7 +323,8 @@ def test_permissions_are_checked_again_at_generation_time(g: SQLGeneration) -> N
     g.assign_role(user_id, system_role)
     g.assign_role(user_id, data_role)
     intent_id = g.intent(headers)
-    g.ok(g.delete(f"/users/{user_id}/roles/{data_role}"), 204)
+    # The data permission is taken away by a restriction that always wins (Chat alone would still reach the data).
+    g.ok(g.grant_direct(user_id, g.create_permission("sales.blocked.late", {"effect": "deny", "denied_tables": ["orders"]})), 201)
     requests = len(g.provider.requests)
 
     body = g.ok(g.generate(intent_id, headers))

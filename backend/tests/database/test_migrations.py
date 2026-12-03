@@ -61,10 +61,11 @@ def test_alembic_ini_contains_no_database_url() -> None:
 def test_single_linear_history_starting_with_application_settings() -> None:
     script = ScriptDirectory.from_config(alembic_config("postgresql://unused@localhost/unused_test"))
 
-    assert script.get_heads() == ["0017"]
+    assert script.get_heads() == ["0018"]
     revisions = list(script.walk_revisions())
-    assert revisions[0].down_revision == "0016"
-    revisions = revisions[1:]
+    assert revisions[0].down_revision == "0017"
+    assert revisions[1].down_revision == "0016"
+    revisions = revisions[2:]
     assert [r.revision for r in revisions] == ["0016", "0015", "0014", "0013", "0012", "0011", "0010", "0009", "0008", "0007", "0006", "0005", "0004", "0003", "0002", "0001"]
     assert revisions[0].down_revision == "0015"
     assert revisions[1].down_revision == "0014"
@@ -106,6 +107,7 @@ def test_migration_files_follow_the_naming_scheme() -> None:
         "2026_12_01_0015_create_conversation_tables.py",
         "2026_12_02_0016_allow_conversational_understanding.py",
         "2026_12_03_0017_simplify_system_permissions.py",
+        "2026_12_03_0018_fixed_permission_set.py",
     ]
 
 
@@ -151,10 +153,10 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
             *QUERY_EXECUTION_TABLES, *ANSWER_TABLES, *VISUALIZATION_TABLES, *EXPORT_TABLES, *ADMIN_TABLES,
             *CHAT_TABLES,
         }
-        assert _current_revision(engine) == "0017"
+        assert _current_revision(engine) == "0018"
         _assert_simple_permissions(engine)
 
-        # 0017 replaces the fine-grained system permissions; its downgrade brings them back.
+        # 0018 only retires custom permissions; 0017 replaces the fine-grained system permissions; its downgrade brings them back.
         command.downgrade(config, "0016")
         assert _current_revision(engine) == "0016"
         _assert_application_settings_structure(engine)
@@ -237,7 +239,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
             assert connection.execute(
                 text("SELECT count(*) FROM permissions WHERE key = 'ai.visualization.use'")
             ).scalar_one() == 0
-            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 17
+            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 19
             assert connection.execute(
                 text("SELECT count(*) FROM pg_proc WHERE proname LIKE 'ai_visualization%'")
             ).scalar_one() == 0
@@ -252,7 +254,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
             assert connection.execute(
                 text("SELECT count(*) FROM permissions WHERE key = 'ai.answer.generate'")
             ).scalar_one() == 0
-            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 18
+            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 20
             assert connection.execute(
                 text("SELECT count(*) FROM pg_proc WHERE proname LIKE 'ai_answer%'")
             ).scalar_one() == 0
@@ -267,7 +269,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
                 text("SELECT count(*) FROM permissions WHERE key IN ('ai.sql.execute', 'ai.sql.execution.read_all', "
                      "'ai.sql.result.export')")
             ).scalar_one() == 0
-            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 19
+            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 21
             assert connection.execute(
                 text("SELECT count(*) FROM pg_proc WHERE proname LIKE 'sql_execution_records%' "
                      "OR proname LIKE 'sql_execution_events%'")
@@ -282,7 +284,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
             assert connection.execute(
                 text("SELECT count(*) FROM permissions WHERE key IN ('ai.sql.validate', 'ai.sql.security.audit')")
             ).scalar_one() == 0
-            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 20
+            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 22
             assert connection.execute(
                 text("SELECT count(*) FROM pg_proc WHERE proname LIKE 'sql_%approvals_guard' OR proname LIKE 'sql_security%'")
             ).scalar_one() == 0
@@ -294,7 +296,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
         }
         with engine.connect() as connection:
             assert connection.execute(text("SELECT count(*) FROM permissions WHERE key = 'ai.sql.generate'")).scalar_one() == 0
-            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 21
+            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 23
 
         command.downgrade(config, "0006")
         assert _tables(engine) == {
@@ -305,7 +307,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
             assert connection.execute(
                 text("SELECT count(*) FROM permissions WHERE key LIKE 'business_term.%' OR key LIKE 'ai.question.%'")
             ).scalar_one() == 0
-            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 22
+            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 24
 
         command.downgrade(config, "0005")
         assert _tables(engine) == {
@@ -313,7 +315,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
         }
         with engine.connect() as connection:
             assert connection.execute(text("SELECT count(*) FROM permissions WHERE key LIKE 'ai.%'")).scalar_one() == 0
-            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 23
+            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 25
 
         command.downgrade(config, "0004")
         assert _tables(engine) == {
@@ -321,7 +323,7 @@ def test_upgrade_downgrade_and_upgrade_again(empty_database: str) -> None:
         }
         with engine.connect() as connection:
             assert connection.execute(text("SELECT count(*) FROM permissions WHERE key LIKE 'connector.%'")).scalar_one() == 0
-            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 24
+            assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == 26
 
         command.downgrade(config, "0003")
         assert _tables(engine) == {"alembic_version", "application_settings", *AUTH_TABLES, *RBAC_TABLES}
@@ -395,7 +397,7 @@ def test_0017_gives_roles_and_users_the_simple_permission_that_covers_their_acce
             run("INSERT INTO user_permissions (user_id, permission_id, assignment_type) SELECT :u, id, 'deny' "
                 "FROM permissions WHERE key = 'schema.read'", u=user)
 
-        command.upgrade(config, "head")
+        command.upgrade(config, "0017")
         with engine.connect() as connection:
             def held(role_key: str) -> set[str]:
                 return set(connection.execute(text(
@@ -419,6 +421,53 @@ def test_0017_gives_roles_and_users_the_simple_permission_that_covers_their_acce
         with engine.connect() as connection:
             assert held("analyst") == {"ai.sql.execute", "ai.sql.result.export", "sales.view"}
             assert held("steward") == {"schema.read", "connector.update"}
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.postgres
+def test_0018_retires_custom_permissions_and_keeps_built_in_ones(empty_database: str) -> None:
+    config = alembic_config(empty_database)
+    engine = create_engine(empty_database)
+    try:
+        command.upgrade(config, "0017")
+        with engine.begin() as connection:
+            def run(sql: str, **params: Any) -> Any:
+                return connection.execute(text(sql), params)
+
+            policy = {"version": 1, "effect": "allow", "allowed_tables": ["t"], "allowed_columns": ["t.*"],
+                      "allowed_operations": ["read"], "row_filters": []}
+            run("INSERT INTO permissions (key, name, resource_type, action, policy_definition) VALUES "
+                "('sales.view', 'Sales', 'database_data', 'view', CAST(:p AS jsonb))", p=json.dumps(policy))
+            role = run("INSERT INTO roles (key, name) VALUES ('analyst', 'Analyst') RETURNING id").scalar_one()
+            run("INSERT INTO role_permissions (role_id, permission_id) SELECT :r, id FROM permissions "
+                "WHERE key IN ('chat', 'sql.view', 'sales.view') AND deleted_at IS NULL", r=role)
+            user = run("INSERT INTO users (email, full_name, password_hash) VALUES ('u@example.com', 'U', 'x') "
+                       "RETURNING id").scalar_one()
+            run("INSERT INTO user_permissions (user_id, permission_id, assignment_type) SELECT :u, id, 'grant' "
+                "FROM permissions WHERE key = 'sales.view'", u=user)
+
+        def held() -> tuple[set[str], set[str], int]:
+            with engine.connect() as connection:
+                roles = set(connection.execute(text(
+                    "SELECT p.key FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id "
+                    "WHERE rp.role_id = :r AND rp.revoked_at IS NULL"), {"r": role}).scalars())
+                direct = set(connection.execute(text(
+                    "SELECT p.key FROM user_permissions up JOIN permissions p ON p.id = up.permission_id "
+                    "WHERE up.user_id = :u AND up.revoked_at IS NULL"), {"u": user}).scalars())
+                live = connection.execute(text(
+                    "SELECT count(*) FROM permissions WHERE NOT is_system AND deleted_at IS NULL")).scalar_one()
+                return roles, direct, live
+
+        command.upgrade(config, "0018")
+        assert held() == ({"chat", "sql.view"}, set(), 0)
+        with engine.connect() as connection:
+            description = connection.execute(text(
+                "SELECT description FROM permissions WHERE key = 'chat' AND deleted_at IS NULL")).scalar_one()
+            assert "every connected data source" in description
+
+        command.downgrade(config, "0017")
+        assert held() == ({"chat", "sql.view", "sales.view"}, {"sales.view"}, 1)
     finally:
         engine.dispose()
 
@@ -509,7 +558,7 @@ def _assert_simple_permissions(engine: Engine) -> None:
         assert "schema_source_id" in {c["name"] for c in inspect(engine).get_columns("permissions")}
 
 
-def _assert_rbac_structure_and_seed(engine: Engine, revision: int = 14) -> None:
+def _assert_rbac_structure_and_seed(engine: Engine, revision: int = 16) -> None:
     """At revision 0016 (after 0017 was downgraded): the fine-grained system permissions."""
     from app.core.authorization import LEGACY_PERMISSION_KEYS
 
@@ -539,7 +588,7 @@ def _assert_rbac_structure_and_seed(engine: Engine, revision: int = 14) -> None:
         # 1 from 0003, incremented by 0004 (schema), 0005 (connector), 0006 (AI), 0007 (understanding)
         # 0008 (SQL generation), 0009 (SQL security), 0010 (query execution), 0011 (answer generation) and 0012 (visualizations);
         # 0013 (exports) adds no permission; 0014 (admin, audit and usage) and 0015 (conversations) increment it again.
-        # 12 at 0016; upgrading to 0017 and downgrading again increments it twice more.
+        # 12 at 0016; upgrading to 0018 and downgrading again increments it four times more.
         assert connection.execute(text("SELECT revision FROM authorization_state")).scalar_one() == revision
         # Only built-in rows: no business roles or permissions are hard-coded.
         assert connection.execute(text("SELECT count(*) FROM roles WHERE NOT is_system")).scalar_one() == 0

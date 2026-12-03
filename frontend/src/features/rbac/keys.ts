@@ -17,15 +17,14 @@ export function slugify(name: string): string {
 }
 
 /** The order use-case groups are shown in (matches backend/app/core/authorization.py PermissionGroup). */
-export const PERMISSION_GROUPS = ["Use OpsPilot", "Data access", "Data sources", "Monitoring", "Administration", "Other access"] as const;
+export const PERMISSION_GROUPS = ["Use OpsPilot", "Data sources", "Monitoring", "Administration", "Other access"] as const;
 
 const GROUP_HINTS: Record<string, string> = {
-  "Use OpsPilot": "What people can do in chat.",
-  "Data access": "Which tables, columns and rows people can ask about.",
+  "Use OpsPilot": "Asking questions in chat, and what people see with the answer.",
   "Data sources": "Schemas, connectors and business terms.",
   Monitoring: "Audit log, usage and AI provider status.",
   Administration: "Users, roles, permissions and settings.",
-  "Other access": "Other custom permissions.",
+  "Other access": "Older permissions that are no longer used.",
 };
 
 export function groupHint(group: string): string {
@@ -36,7 +35,7 @@ export function groupHint(group: string): string {
 export function groupPermissions<T extends { group?: string; resource_type: string; is_system: boolean }>(items: T[]): { group: string; items: T[] }[] {
   const byGroup = new Map<string, T[]>();
   for (const item of items) {
-    const group = item.group || (item.resource_type === "database_data" ? "Data access" : item.is_system ? "Administration" : "Other access");
+    const group = item.group || (item.is_system ? "Administration" : "Other access");
     const list = byGroup.get(group) ?? [];
     list.push(item);
     byGroup.set(group, list);

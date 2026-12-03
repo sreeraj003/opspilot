@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { cn } from "@/utils/cn";
 
 const STEPS = [
-  { id: "permissions", label: "Permissions", hint: "what people can do and which data", to: "/admin/permissions" },
+  { id: "permissions", label: "Permissions", hint: "what people can do", to: "/admin/permissions" },
   { id: "roles", label: "Roles", hint: "bundle permissions", to: "/admin/roles" },
   { id: "users", label: "Users", hint: "give people roles", to: "/admin/users" },
 ] as const;

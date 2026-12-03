@@ -70,7 +70,7 @@ function AssignRoleForm({ userId, assigned }: { userId: string; assigned: Set<st
 }
 
 function AssignPermissionForm({ userId, assigned }: { userId: string; assigned: Set<string> }) {
-  const permissions = usePermissionList({ offset: 0, limit: 100, status: "active" });
+  const permissions = usePermissionList({ offset: 0, limit: 100, status: "active", resource_type: "system" });
   const assign = useAssignUserPermission(userId);
   const [permissionId, setPermissionId] = useState("");
   const [type, setType] = useState<"grant" | "deny">("grant");
@@ -125,7 +125,7 @@ export function EffectivePermissionsView({ effective }: { effective: EffectivePe
   const data = effective.data_access.flatMap((entry) => entry.tables.map((table) => ({ ...table, action: entry.action })));
   return (
     <div className="space-y-4 text-sm">
-      {effective.is_administrator && <p className="text-fg-secondary">Administrator: can manage users, roles and permissions. Data access still needs explicit permissions.</p>}
+      {effective.is_administrator && <p className="text-fg-secondary">Administrator: can manage users, roles and permissions.</p>}
       <div>
         <h3 className="font-medium text-fg-secondary">Permissions</h3>
         {effective.permission_keys.length === 0 ? (

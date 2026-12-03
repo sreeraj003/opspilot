@@ -75,7 +75,7 @@ export function RolePermissionsEditor({ role, canManage }: { role: RoleDetail; c
   const [reviewing, setReviewing] = useState(false);
   const [searchInput, setSearchInput] = useState("");
   const search = useDebounced(searchInput.trim());
-  const catalog = usePermissionList({ offset: 0, limit: 100, search: search || undefined, status: "active" }, editing);
+  const catalog = usePermissionList({ offset: 0, limit: 100, search: search || undefined, status: "active", resource_type: "system" }, editing);
   const save = useSetRolePermissions(role.id);
   const [known, setKnown] = useState<Map<string, PermissionSummary>>(new Map());
 

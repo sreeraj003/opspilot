@@ -144,14 +144,15 @@ def test_explicit_deny_wins(guard: Guard) -> None:
 
 
 def test_expired_grants_are_ignored(guard: Guard) -> None:
-    user_id, headers = guard.member()
+    user_id, headers = guard.member(policy=SOUTH_POLICY)
     guard.api.sql("UPDATE permissions SET expires_at = now() - interval '1 minute' WHERE key = :k", k=f"sales.view.{guard._users}")
-    body = guard.validated(guard.stored_generation(user_id, GOOD_SQL), headers)
-    assert body["status"] == "rejected" and body["approval"] is None
+    body = _approved(guard.validated(guard.stored_generation(user_id, GOOD_SQL), headers))
+    # The expired (older, narrower) data permission no longer counts: Chat's built-in access applies, without its filter.
+    assert "South" not in body["approved_sql"] and body["applied_row_restrictions"] == []
 
 
 def test_revoked_grants_are_ignored(guard: Guard) -> None:
-    user_id, headers = guard.member()
+    user_id, headers = guard.member(policy=SOUTH_POLICY)
     generation = guard.stored_generation(user_id, GOOD_SQL)
     deny_role = guard.api.sql(
         "SELECT rp.role_id FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE p.key = :k",
@@ -159,12 +160,19 @@ def test_revoked_grants_are_ignored(guard: Guard) -> None:
     )[0].role_id
     guard.api.sql("UPDATE role_permissions SET revoked_at = now() WHERE role_id = :r AND permission_id IN "
                   "(SELECT id FROM permissions WHERE key = :k)", r=deny_role, k=f"sales.view.{guard._users}")
-    body = guard.validated(generation, headers)
-    assert body["status"] == "rejected" and body["approval"] is None
+    body = _approved(guard.validated(generation, headers))
+    assert "South" not in body["approved_sql"] and body["applied_row_restrictions"] == []
 
 
-def test_no_data_permission_means_deny(guard: Guard) -> None:
+def test_chat_alone_is_enough_to_query_registered_data(guard: Guard) -> None:
     user_id, headers = guard.member(policy=None)
+    _approved(guard.validated(guard.stored_generation(user_id, GOOD_SQL), headers))
+
+
+def test_no_data_access_means_deny(guard: Guard) -> None:
+    user_id, headers = guard.member(policy=None)
+    blocked = guard.create_permission(f"sales.blocked.{guard._users}", {"effect": "deny", "deny_all": True})
+    guard.ok(guard.grant_direct(user_id, blocked), 201)
     body = guard.validated(guard.stored_generation(user_id, GOOD_SQL), headers)
     assert body["status"] == "rejected" and body["approval"] is None
 

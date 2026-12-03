@@ -299,8 +299,11 @@ def test_restricted_business_term_is_denied_without_calling_the_model(u: Underst
     assert "Payroll cost" not in body["explanation"]
 
 
-def test_no_data_permissions_means_no_model_call(u: Understanding) -> None:
+def test_no_data_access_means_no_model_call(u: Understanding) -> None:
     headers = u.analyst(policy=None)
+    user_id = u.api.sql("SELECT id FROM users ORDER BY created_at DESC LIMIT 1")[0].id
+    blocked = u.create_permission(f"sales.blocked.{u._users}", {"effect": "deny", "deny_all": True})
+    u.ok(u.grant_direct(user_id, blocked), 201)
     body = u.ok(u.understand("What is our revenue?", headers))
     assert body["status"] == "access_denied" and body["permission"]["status"] == "no_data_access"
     assert u.provider.requests == [] and u.events()[-1].status == "access_denied"

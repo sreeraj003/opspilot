@@ -272,3 +272,69 @@ def test_complete_business_question_workflow(installation: Installation) -> None
     # The AI key entered through the API is still usable after the restart (decrypted from the database).
     inst.model_replies("OK")
     assert restarted.client.post("/api/v1/admin/settings/ai/test", headers=inst.admin).json()["status"] == "passed"
+
+
+def test_a_user_with_only_chat_asks_a_question_and_gets_an_answer(installation: Installation) -> None:
+    """Permissions are a fixed set: Chat alone reaches the connected data, no data permission is set up."""
+    inst = installation
+    user = inst.ok(inst.post("/users", {"email": "chatter@example.com", "full_name": "Chat Only",
+                                        "password": "chat only password 2026!"}), 201)
+    inst.assign_role(user["id"], inst.role_with("chat_only", inst.system_permission_id("chat")))
+    schema = inst.ok(inst.post("/schemas", {"name": "Sales DB", "database_type": "postgresql"}), 201)
+    document = json.loads(json.dumps(SCHEMA_DOCUMENT))
+    customers = next(t for t in document["tables"] if t["table_name"] == "customers")
+    next(c for c in customers["columns"] if c["column_name"] == "email")["is_sensitive"] = True
+    inst.ok(inst.post(f"/schemas/{schema['id']}/import", {"strategy": "create_only", "dry_run": False, "document": document}))
+    connector = inst.ok(inst.post("/connectors", {
+        "name": "Company SQL API", "schema_source_id": schema["id"], "base_url": f"https://{COMPANY_HOST}",
+        "endpoint_path": "/api/sql/execute", "authentication_type": "api_key", "credential": COMPANY_KEY,
+    }), 201)
+    inst.ok(inst.patch(f"/connectors/{connector['id']}/status", {"is_active": True}))
+    assert inst.put("/admin/settings/ai/credentials/nvidia", {"api_key": AI_KEY}).status_code == 204
+
+    chatter = inst.api.bearer(inst.api.token_for("chatter@example.com", "chat only password 2026!"))
+    inst.api.clear_cookies()
+    inst.model_replies(interpretation(
+        intent_type="ranking", normalized_question=QUESTION,
+        metrics=[metric("revenue", table="sales.orders", column="total_amount", aggregation="sum")],
+        dimensions=[{"concept": "region", "business_term": None, "table": "sales.customers", "column": "region",
+                     "time_granularity": None}],
+        sorting=[{"target": "revenue", "direction": "desc"}], limit=5,
+    ))
+    understood = inst.ok(inst.post("/ai/understand", {"question": QUESTION, "schema_source_id": schema["id"]}, chatter))
+    assert understood["status"] == "understood", understood
+    assert "email" not in json.dumps(inst.provider.last_json()["messages"])  # sensitive columns never reach the model
+
+    inst.model_replies({
+        "status": "generated", "sql": MODEL_SQL, "referenced_tables": ["sales.orders", "sales.customers"],
+        "referenced_columns": ["sales.orders.total_amount", "sales.customers.region"],
+        "joins_used": [{"from": "sales.orders.customer_id", "to": "sales.customers.id"}],
+        "assumptions": [], "explanation": "Sums order totals per region.", "clarification_question": None,
+    })
+    generation = inst.ok(inst.post("/ai/sql/generate", {"intent_id": understood["intent_id"],
+                                                         "schema_source_id": schema["id"]}, chatter))
+    assert generation["status"] == "generated", generation
+    validation = inst.ok(inst.post(f"/ai/sql/generations/{generation['generation_id']}/validate", None, chatter))
+    assert validation["status"] == "approved", validation
+    assert validation["approved_sql"] is None  # seeing SQL needs View SQL
+
+    result = inst.ok(inst.post(f"/ai/sql/approvals/{validation['approval']['approval_id']}/execute", None, chatter))
+    assert result["status"] == "succeeded", result
+    assert len({row["region"] for row in result["rows"]}) > 1  # every region: Chat has no row filter
+
+    top = result["rows"][0]
+    inst.model_replies({
+        "status": "answered", "direct_answer": f"{top['region']} has the highest revenue.",
+        "summary": "Revenue by region.", "caveats": [],
+        "key_findings": [{"title": str(top["region"]), "explanation": f"{top['region']} leads on revenue.",
+                          "finding_type": "ranking", "statement_type": "observed", "fact_ids": [],
+                          "supporting_column": "revenue", "metric": "revenue", "row_refs": [0]}],
+    })
+    answer = inst.ok(inst.post("/ai/answers/generate", {"execution_id": result["execution_id"]}, chatter))
+    assert answer["delivery"] == "delivered", answer
+    assert str(top["region"]) in answer["answer"]["direct_answer"]
+
+    # Export needs Export results.
+    refused = inst.post("/exports", {"source_type": "query_result", "format": "csv", "execution_id": result["execution_id"]},
+                        chatter)
+    assert refused.status_code in (403, 422), refused.text

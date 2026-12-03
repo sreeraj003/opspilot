@@ -254,17 +254,10 @@ Administrators see **Users** in the top navigation:
 Access is configured in the web app, never in code. Nothing is hard-coded about job titles: you decide what a
 "Regional Manager" or "Finance Analyst" may see.
 
-1. **Create permissions** (**Permissions → Create permission**). Give it a name and a key such as
-   `sales.karnataka.view`, choose the resource (`database_data` for tables, columns and rows; any other name, such as
-   `executive_reports`, for features) and the action (`view`, `export`, …). Then build the rule with the form:
-   - *Allow*: the tables, the columns of each (or all columns), whether individual rows and/or only aggregates may be
-     read, **row restrictions** (for example *region equals Karnataka*; add a group to allow any of several values),
-     and whether results may be exported or the generated SQL shown.
-   - *Deny*: a restriction that always wins over allows: deny the action entirely, or deny tables, columns
-     (`table.column`), matching rows, exporting or SQL viewing.
-
-   **Review** checks the rule on the server, shows it in plain language and as read-only JSON, and only then saves.
-   Policy reference: [docs/PERMISSION_POLICY.md](docs/PERMISSION_POLICY.md).
+1. **Pick permissions.** **Permissions** lists the built-in permissions by use case: Chat, View SQL, Export
+   results, View or Manage data sources, View monitoring, View users and access, Administer OpsPilot. They are
+   fixed: there is nothing to create or configure. Chat gives access to every connected data source on its own
+   (columns marked sensitive in a schema are never used). Reference: [docs/PERMISSION_POLICY.md](docs/PERMISSION_POLICY.md).
 2. **Create roles** (**Roles → Create role**) and open a role to **Edit permissions**: tick the permissions, review the
    additions and removals, and save. Users holding the role get the change on their next request.
 3. **Assign roles to users** on each user's page, optionally until a date. Use a direct **Deny** to take one
@@ -277,7 +270,7 @@ Rules worth knowing:
 - The built-in **Administrator** role (marked *System*) manages users, roles, permissions and access. It cannot be
   edited or deleted, and its management permissions cannot be given to any other role. Read-only administration
   (`users:read`, `roles:read`, `permissions:read`, `settings:read`, `access:review`) can be delegated through any role.
-- Administrators do **not** automatically see business data; give them a data permission like anyone else.
+- Business data is reached through the Chat permission, for administrators like anyone else.
 - Nobody (except the installation administrator) can change their own access, and the last administrator cannot be
   removed.
 - Every change is recorded in an audit trail, visible as **History** on role and permission pages.
