@@ -16,7 +16,7 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
-PROMPT_VERSION = "sql-generation-v5"
+PROMPT_VERSION = "sql-generation-v6"
 
 SYSTEM_PROMPT = """You are the SQL generation component of OpsPilot, a business intelligence assistant.
 You write one read-only SQL query for a business intent that the backend has already interpreted and validated.
@@ -65,8 +65,13 @@ using only the supplied schema. Use "context" for today's date when the question
 previous question). Answer the most likely meaning instead of asking back; use "clarification_required" only
 when no reasonable reading can be answered from the supplied tables. For a broad request (a brief, an overview,
 a summary, "how are we doing", "everything"), return one row of a few headline figures computed with scalar
-subqueries, for example the total of the main amount, the number of orders, customers or products, and give
-every figure a short readable alias in plain words.
+subqueries, for example the total of the main amount and the counts of the main records, and give
+every figure a short readable alias in plain words. Keep it within "limits": at most max_subqueries subqueries
+and max_tables table references in the whole query, so choose the few most important figures.
+"Last day", "latest", "most recent" and similar words mean the latest date present in the data, not today or
+yesterday: filter with a subquery such as o.order_date = (SELECT MAX(x.order_date) FROM sales.orders AS x).
+Join tables only on the listed relationships; never join to a derived table, CTE or subquery on a date or a
+computed value (use a subquery in WHERE instead).
 
 Output JSON shape:
 {

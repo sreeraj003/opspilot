@@ -72,6 +72,8 @@ class SQLGenerationContext:
     max_row_limit: int
     truncated: bool = False
     notes: list[str] = field(default_factory=list)
+    # The security guard's complexity limits, shown to the model (set by the generation service).
+    guard_limits: dict[str, int] = field(default_factory=dict)
 
     # --- lookups used by validation ---------------------------------------------------------------------
 
@@ -129,7 +131,7 @@ class SQLGenerationContext:
             "business_terms": [_term_section(t) for t in self.terms],
             "permissions": self._permission_section(),
             "dialect": self.dialect.guidance(),
-            "limits": {"max_row_limit": self.max_row_limit},
+            "limits": {"max_row_limit": self.max_row_limit, **self.guard_limits},
         }
 
     def _permission_section(self) -> dict[str, Any]:

@@ -90,3 +90,32 @@ def test_a_greeting_gets_a_reply_without_any_query(direct: Chat) -> None:
     session = direct.create(headers)
     reply = direct.ask(session["id"], "hello", headers)
     assert reply["status"] == "completed" and direct.prompts() == [] and direct.sql_requests() == []
+
+
+def test_sql_the_guard_would_reject_is_corrected_before_it_is_stored(direct: Chat) -> None:
+    """A join to a derived "latest date" table, then too many subqueries: both go back to the model."""
+    _, headers = direct.chatter()
+    session = direct.create(headers)
+    derived_join = ("SELECT SUM(o.total_amount) AS profit FROM sales.orders AS o JOIN "
+                    "(SELECT MAX(x.placed_at) AS d FROM sales.orders AS x) AS m ON o.placed_at = m.d")
+    too_many = "SELECT " + ", ".join(
+        f'(SELECT COUNT(o{i}.id) FROM sales.orders AS o{i}) AS "n{i}"' for i in range(7))
+    fixed = ("SELECT SUM(o.total_amount) AS profit FROM sales.orders AS o "
+             "WHERE o.placed_at = (SELECT MAX(x.placed_at) FROM sales.orders AS x)")
+    one_table = {"referenced_tables": ["sales.orders"], "referenced_columns": ["sales.orders.total_amount"],
+                 "joins_used": []}
+    direct.script(sql_reply(derived_join, **one_table), sql_reply(too_many, **one_table),
+                  sql_reply(fixed, **one_table),
+                  completion(json.dumps(good_reply(direct_answer="Profit on the last day was 1,200.",
+                                                   summary="Profit on the last day was 1,200.", key_findings=[]))))
+    direct.reply(envelope([{"profit": 1200}]))
+
+    reply = direct.ask(session["id"], "how much was the last day profit", headers)
+
+    assert reply["status"] == "completed", reply
+    prompts = sql_prompts(direct)
+    assert len(prompts) == 3
+    assert "use a subquery in WHERE" in prompts[1]
+    assert "too complex" in prompts[2]
+    assert '"max_subqueries":6' in prompts[0]
+    assert len(direct.sql_requests()) == 1
