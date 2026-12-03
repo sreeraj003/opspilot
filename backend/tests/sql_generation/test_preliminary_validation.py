@@ -369,7 +369,7 @@ def test_context_refuses_intents_that_need_restricted_or_unregistered_fields() -
 
 
 def test_prompt_is_versioned_and_states_the_rules() -> None:
-    assert PROMPT_VERSION == "sql-generation-v4"
+    assert PROMPT_VERSION == "sql-generation-v5"
     for rule in ("SELECT *", "relationships", "dialect", "clarification_required", "INSERT", "DROP", "never claim"):
         assert rule.lower() in SYSTEM_PROMPT.lower()
     messages = build_messages(context().payload())
@@ -549,3 +549,13 @@ def test_chat_explains_rejections_in_plain_words() -> None:
     assert plain_reason(None) == DEFAULT_REASON
     for category in ("permission_denied", "result_limit", "complexity_limit", "schema_reference"):
         assert "alias" not in plain_reason(category) and "SQL" not in plain_reason(category)
+
+
+def test_one_row_of_scalar_subqueries_needs_no_row_limit() -> None:
+    sql = ('SELECT (SELECT SUM(o.total_amount) FROM sales.orders AS o) AS "total sales", '
+           '(SELECT COUNT(o.id) FROM sales.orders AS o) AS "orders"')
+    result = PreliminarySQLValidator(context()).validate(sql)
+    assert "unbounded_result" not in [i.code for i in result.issues]
+
+    detail = 'SELECT (SELECT o.status FROM sales.orders AS o LIMIT 1) AS "status"'
+    assert "unbounded_result" in [i.code for i in PreliminarySQLValidator(context()).validate(detail).issues]

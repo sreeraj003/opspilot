@@ -77,7 +77,7 @@ Rules:
 13. Reply with the JSON object only: no prose, no Markdown.
 
 Allowed values:
-- intent_type: {_values(IntentType)}
+- intent_type: {", ".join(e.value for e in IntentType if e != IntentType.OPEN_QUESTION)}
 - aggregation: {_values(AggregationType)}
 - operator: {_values(FilterOperator)}
 - value_type: {_values(FilterValueType)}

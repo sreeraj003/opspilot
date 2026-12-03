@@ -152,7 +152,8 @@ def chat_factory(runner_factory: Callable[..., Any]) -> Callable[..., Chat]:  # 
 
     def factory(**overrides: Any) -> Chat:
         clock = ChatClock()
-        values = {"chat_sweep_interval_seconds": 0, **overrides}
+        # Most tests cover the interpreted flow (understanding, then SQL); the direct flow sets this to True.
+        values = {"chat_sweep_interval_seconds": 0, "chat_direct_questions": False, **overrides}
         chat = Chat(runner_factory(**values).g)
         chat.clock = clock
         chat.g.client.app.state.chat_clock = clock  # type: ignore[attr-defined]

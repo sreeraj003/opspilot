@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.ai.sql_generation.dialects.registry import SQLDialect
-from app.ai.understanding.schemas.intent import BusinessIntent, FieldReference
+from app.ai.understanding.schemas.intent import BusinessIntent, FieldReference, IntentType
 from app.ai.understanding.services.permission_view import PermissionView
 from app.ai.understanding.services.schema_context import RelationshipInfo, SchemaContext, TableInfo
 from app.models.business_term import BusinessTerm
@@ -324,6 +324,14 @@ def _ref(ref: FieldReference | None) -> str | None:
 
 
 def _intent_section(intent: BusinessIntent) -> dict[str, Any]:
+    if intent.intent_type == IntentType.OPEN_QUESTION:
+        # Chat's direct flow: the question as asked; the SQL model decides what to query.
+        section: dict[str, Any] = {"intent_type": intent.intent_type.value, "question": intent.normalized_question}
+        if intent.business_context:
+            section["context"] = intent.business_context
+        if intent.conversation:
+            section["conversation"] = intent.conversation
+        return section
     time_range = intent.time.time_range
     comparison = intent.time.comparison_period
     return {

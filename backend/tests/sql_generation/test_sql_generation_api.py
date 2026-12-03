@@ -41,7 +41,7 @@ def test_ranking_generation_returns_an_untrusted_artifact(g: SQLGeneration) -> N
     [join] = body["joins_used"]
     assert join["registered_relationship"] is True
     assert body["assumptions"] == ["Revenue is the sum of order totals."]
-    assert body["generation_attempts"] == 1 and body["prompt_version"] == "sql-generation-v4"
+    assert body["generation_attempts"] == 1 and body["prompt_version"] == "sql-generation-v5"
     assert body["provider"] == "nvidia" and body["generation_model"]
     # The default policy does not allow viewing SQL: the text is withheld, but the artifact exists.
     assert body["sql"] is None and body["sql_visible"] is False

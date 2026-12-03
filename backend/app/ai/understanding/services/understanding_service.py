@@ -234,6 +234,119 @@ class QuestionUnderstandingService:
             return PreviewResponse(**response.model_dump(), diagnostics=self._diagnostics(run))
         return response
 
+    async def direct(
+        self, user: User, request: UnderstandRequest, *, conversation: ConversationContext | None = None,
+    ) -> UnderstandingResponse:
+        """Chat's direct flow: the question, the conversation and the permitted schema go to SQL generation as asked.
+
+        No model call and no matching of words to business terms: the SQL model decides what to query. What it
+        writes is still checked by preliminary validation, the independent authorization of every reference and
+        the security guard, all with the user's current permissions. A greeting or "what can you do" still gets
+        a plain reply, and a user with no data access is told so.
+        """
+        run = _Run(
+            intent_id=uuid.uuid4(), preview=False, started=time.perf_counter(),
+            question=request.question, original_question=request.question,
+            conversation=conversation if conversation is not None and not conversation.is_empty else None,
+        )
+        try:
+            response = await self._direct(user, request, run)
+        except QuestionInvalidError:
+            run.error_category = "invalid_question"
+            await self._record(user, request, run, status="rejected", validation="not_run")
+            self._log(run, "rejected", None, None)
+            raise
+        if response.intent is not None:
+            await self._store_intent(user, response.intent, response.status)
+        await self._record(
+            user, request, run, status=response.status, validation=response.validation.status,
+            intent_type=response.intent.intent_type.value if response.intent else None,
+            confidence=response.confidence, clarification=False,
+        )
+        self._log(run, response.status, response.intent, response.validation.status)
+        return response
+
+    async def _direct(self, user: User, request: UnderstandRequest, run: _Run) -> UnderstandingResponse:
+        question = normalize_question(request.question)
+        run.question = question
+        problem = question_problem(question)
+        if problem is not None:
+            raise QuestionInvalidError(problem)
+        if not tokens(question):
+            raise QuestionInvalidError("The question has no words to interpret.")
+        schema = await self._terminology.schema_context(request.schema_source_id)
+        run.schema = schema
+        if not schema.is_active or not schema.tables:
+            raise SchemaUnavailableError()
+        permissions = PermissionView(await self._engine.ai_authorization_context(user), schema)
+        if not permissions.has_any_data_access:
+            return self._denied(run, schema, permissions, NO_ACCESS_REASON, no_access=True)
+        kind = general_messages.detect(question) if run.conversation is None or not run.conversation.clarifications else None
+        if kind is not None:
+            return self._general(run, schema, permissions, kind)
+
+        # Every permitted table, most relevant first when there are more than the SQL context takes.
+        permitted = [key for key, table in schema.tables.items() if permissions.table_allowed(table.qualified)]
+        limit = self._settings.ai_sql_max_schema_tables
+        if len(permitted) > limit:
+            relevance_text = question if run.conversation is None else f"{question} {run.conversation.reference_text()}"
+            run.selection = self._selector.select(relevance_text, schema, candidates=permitted, term_tables=set(),
+                                                  max_tables=limit)
+            chosen = [t.lower() for t in run.selection.tables][:limit] or permitted[:limit]
+        else:
+            chosen = permitted
+        tables = [schema.tables[key].qualified for key in permitted if key in chosen]
+        tz = await self._timezone.current()
+        run.timezone, run.timezone_source = tz.name, tz.source
+        run.now = self._clock()
+        today = TimeResolver(tz.name, run.now).today
+        table_permissions = [
+            TablePermission(table=table, operations=permissions.operations(table), row_filter=permissions.row_filter(table),
+                            allow_export=permissions.export_allowed(table))
+            for table in tables
+        ]
+        intent = BusinessIntent(
+            intent_id=run.intent_id,
+            original_question=run.original_question,
+            normalized_question=question,
+            intent_type=IntentType.OPEN_QUESTION,
+            confidence=1.0,
+            requires_clarification=False,
+            schema_source_id=schema.source_id,
+            schema_version=schema.schema_version,
+            candidate_tables=tables,
+            business_context=f"Today is {today.isoformat()} ({tz.name}).",
+            # Only what the user may query now; earlier answers and their numbers are never included.
+            conversation=conversation_payload(run.conversation, permissions) if run.conversation is not None else None,
+            permission_context=PermissionContext(
+                status="allowed",
+                policy_revision=permissions.policy_revision,
+                tables=table_permissions,
+                export_allowed=bool(table_permissions) and all(t.allow_export for t in table_permissions),
+                row_level_restrictions=any(t.row_filter is not None for t in table_permissions),
+            ),
+        )
+        return UnderstandingResponse(
+            request_id=get_request_id(),
+            intent_id=run.intent_id,
+            status="understood",
+            schema_source_id=schema.source_id,
+            schema_version=schema.schema_version,
+            confidence=intent.confidence,
+            intent=intent,
+            clarification=ClarificationView(requires_clarification=False),
+            validation=ValidationView(status="not_run", correction_attempts=0),
+            permission=PermissionSummary(
+                status="allowed", export_allowed=intent.permission_context.export_allowed,
+                row_level_restrictions=intent.permission_context.row_level_restrictions,
+            ),
+            explanation="The question goes to SQL generation as asked, with the tables you may query.",
+            used_conversation=run.conversation is not None,
+            provider=None,
+            model=None,
+            latency_ms=_elapsed(run),
+        )
+
     async def _understand(self, user: User, request: UnderstandRequest, run: _Run) -> UnderstandingResponse:
         # 1. the request
         question = normalize_question(request.question)
