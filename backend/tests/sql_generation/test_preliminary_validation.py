@@ -369,7 +369,7 @@ def test_context_refuses_intents_that_need_restricted_or_unregistered_fields() -
 
 
 def test_prompt_is_versioned_and_states_the_rules() -> None:
-    assert PROMPT_VERSION == "sql-generation-v4"
+    assert PROMPT_VERSION == "sql-generation-v5"
     for rule in ("SELECT *", "relationships", "dialect", "clarification_required", "INSERT", "DROP", "never claim"):
         assert rule.lower() in SYSTEM_PROMPT.lower()
     messages = build_messages(context().payload())
