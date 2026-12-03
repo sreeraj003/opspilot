@@ -9,16 +9,15 @@ import { TextField } from "@/components/ui/Field";
 import { PageHeader } from "@/components/ui/Layout";
 import { Spinner } from "@/components/ui/Spinner";
 import { usePermissions } from "@/features/permissions/permissionsContext";
-import { ActiveBadge, Card, SearchInput, SystemTag } from "@/features/rbac/components";
+import { ActiveBadge, Card, HistoryList, SearchInput, SystemTag } from "@/features/rbac/components";
 import { useDebounced } from "@/hooks/useDebounced";
-import { formatEventType } from "@/utils/format";
 import { ADMINISTRATOR_ONLY, groupHint, groupPermissions } from "@/features/rbac/keys";
 import { usePermissionList, useRole, useSetRoleActive, useDeleteRole, useSetRolePermissions, useUpdateRole } from "@/features/rbac/hooks";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { ApiError } from "@/services/apiClient";
 import type { PermissionSummary, RoleDetail } from "@/types/rbac";
 import { errorMessage } from "@/utils/errors";
-import { formatDate, formatDateTime } from "@/utils/format";
+import { formatDate } from "@/utils/format";
 
 function RoleDetailsForm({ role, canManage }: { role: RoleDetail; canManage: boolean }) {
   const update = useUpdateRole(role.id);
@@ -119,7 +118,7 @@ export function RolePermissionsEditor({ role, canManage }: { role: RoleDetail; c
   return (
     <Card
       title="Permissions"
-      description={role.is_system ? "The permissions of system roles are fixed." : "Everything a user with this role may do."}
+      description={role.is_system ? "This built-in role always has every built-in permission and cannot be edited. To give people a different set, create a new role." : "Everything a user with this role may do."}
       actions={
         editable &&
         !editing && (
@@ -368,18 +367,7 @@ export function RoleDetailPage() {
             )}
           </Card>
           <Card title="History">
-            {role.history.length === 0 ? (
-              <p className="text-sm text-fg-muted">No changes recorded.</p>
-            ) : (
-              <ol className="space-y-2 text-sm">
-                {role.history.map((event) => (
-                  <li key={event.id}>
-                    <p className="text-fg">{formatEventType(event.event_type)}</p>
-                    <p className="text-xs text-fg-muted">{formatDateTime(event.created_at)}</p>
-                  </li>
-                ))}
-              </ol>
-            )}
+            <HistoryList events={role.history} label="Role history" />
           </Card>
         </div>
       </div>

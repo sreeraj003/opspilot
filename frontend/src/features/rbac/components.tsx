@@ -7,6 +7,7 @@ import { Checkbox as BaseCheckbox } from "@/components/ui/Checkbox";
 import { controlClasses } from "@/components/ui/controlStyles";
 import { SearchInput as BaseSearchInput } from "@/components/ui/Input";
 import { StatusIndicator } from "@/components/ui/StatusIndicator";
+import { formatDateTime, formatEventType } from "@/utils/format";
 
 export { Card } from "@/components/ui/Card";
 export { Pagination } from "@/components/ui/Pagination";
@@ -123,4 +124,27 @@ export function TagInput({
 
 export function Checkbox({ label, checked, onChange, description }: { label: ReactNode; checked: boolean; onChange: (checked: boolean) => void; description?: string }) {
   return <BaseCheckbox label={label} description={description} checked={checked} onChange={(event) => onChange(event.target.checked)} />;
+}
+
+/** A change log that scrolls inside its card, so a long history never pushes the page's editors away. */
+export function HistoryList({ events, label = "History" }: { events: { id: string; event_type: string; created_at: string }[]; label?: string }) {
+  if (events.length === 0) return <p className="text-sm text-fg-muted">No changes recorded.</p>;
+  return (
+    <div
+      role="region"
+      aria-label={label}
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region must be reachable by keyboard
+      tabIndex={0}
+      className="-mr-2 max-h-80 overflow-y-auto overscroll-contain pr-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+    >
+      <ol className="space-y-2 text-sm">
+        {events.map((event) => (
+          <li key={event.id}>
+            <p className="text-fg">{formatEventType(event.event_type)}</p>
+            <p className="text-xs text-fg-muted">{formatDateTime(event.created_at)}</p>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
 }
