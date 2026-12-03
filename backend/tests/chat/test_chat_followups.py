@@ -7,6 +7,7 @@ import pytest
 
 from app.conversations.context.follow_up import classify_follow_up
 from tests.chat.conftest import QUESTION, Chat
+from tests.query_execution.conftest import envelope
 from tests.understanding.conftest import metric
 
 # The follow-up's interpretation (Module 10's SQL reply in these tests is the regional ranking query).
@@ -46,6 +47,16 @@ def understanding_prompts(chat: Chat) -> list[str]:
     ("Compare it with last year", True),
     ("Only for them", True),
     ("Which customers placed the most orders in 2026 across every region?", False),
+    ("Which region had the most?", True),
+    ("Break that by region", True),
+    ("How does that compare to October?", True),
+    ("Which customer was the biggest contributor?", True),
+    ("Why is Kerala so low?", True),
+    ("Can you show this as a monthly trend?", True),
+    ("Show the second one", True),
+    ("What is the total revenue by region this year?", False),
+    ("List customers that ordered electronics this month", False),
+    ("How many orders did we get in November?", False),
 ])
 def test_follow_up_detection(message: str, expected: bool) -> None:
     assert classify_follow_up(message, has_previous_turn=True).is_follow_up is expected
@@ -83,7 +94,8 @@ def test_a_follow_up_gets_the_earlier_turn_and_a_new_approval(chat: Chat) -> Non
     assert replay.json()["status"] == "rejected"
 
 
-def test_a_standalone_question_gets_no_context(chat: Chat) -> None:
+def test_a_standalone_question_gets_the_context_marked_probably_new(chat: Chat) -> None:
+    """No follow-up wording: the model still sees the conversation, told it is probably a new question."""
     _, headers = chat.chatter()
     session = chat.create(headers)
     chat.happy_path()
@@ -91,8 +103,101 @@ def test_a_standalone_question_gets_no_context(chat: Chat) -> None:
     chat.happy_path(interpretation=TOP_THREE)
     reply = chat.ask(session["id"], "Which regions had the highest total revenue across all orders in 2026?",
                      headers)
+    assert reply["follow_up"] is False and reply["status"] == "completed", reply
+    context = conversation_section(understanding_prompts(chat)[-1])
+    assert context is not None and context["current_message"] == "probably_new_question"
+
+
+def test_the_model_marks_an_unforeseen_follow_up(chat: Chat) -> None:
+    _, headers = chat.chatter()
+    session = chat.create(headers)
+    chat.happy_path()
+    chat.ask(session["id"], QUESTION, headers)
+    chat.happy_path(interpretation={**TOP_THREE, "uses_conversation": True})
+    reply = chat.ask(session["id"], "Give me the three strongest of the regions across all orders ever placed",
+                     headers)
+    assert reply["status"] == "completed" and reply["follow_up"] is True, reply
+
+
+def test_an_unrelated_question_after_an_hour_gets_no_context(chat: Chat) -> None:
+    _, headers = chat.chatter()
+    session = chat.create(headers)
+    chat.happy_path()
+    chat.ask(session["id"], QUESTION, headers)
+    chat.clock.advance(minutes=61)
+    chat.happy_path(interpretation=TOP_THREE)
+    reply = chat.ask(session["id"], "Which regions had the highest total revenue across all orders in 2026?",
+                     headers)
     assert reply["follow_up"] is False
     assert conversation_section(understanding_prompts(chat)[-1]) is None
+    # A follow-up worded as one still gets it (within the configured age).
+    chat.happy_path(interpretation=TOP_THREE)
+    chat.ask(session["id"], "And only the top three of them?", headers)
+    assert conversation_section(understanding_prompts(chat)[-1]) is not None
+
+
+OCTOBER = {"expression": "October 2026", "kind": "calendar_month", "quantity": None, "year": 2026, "month": 10,
+           "quarter": None, "start_date": None, "end_date": None, "date_table": "sales.orders",
+           "date_column": "placed_at"}
+OCTOBER_RANKING_SQL = (
+    "SELECT c.region, SUM(o.total_amount) AS revenue FROM sales.orders AS o "
+    "JOIN sales.customers AS c ON o.customer_id = c.id WHERE c.region = 'Kerala' "
+    "AND o.placed_at >= TIMESTAMPTZ '2026-10-01T00:00:00+00:00' AND o.placed_at < TIMESTAMPTZ '2026-11-01T00:00:00+00:00' "
+    "GROUP BY c.region ORDER BY revenue DESC LIMIT 5"
+)
+
+
+def test_a_follow_up_keeps_the_earlier_period(chat: Chat) -> None:
+    """"Only the top three of them" after a question about October: the period is copied from the earlier turn."""
+    from tests.answers.conftest import REGION_ROWS, good_reply
+    from tests.sql_generation.conftest import RANKING_INTERPRETATION, sql_reply
+    from tests.understanding.conftest import completion, llm_reply
+
+    _, headers = chat.chatter()
+    session = chat.create(headers)
+    first_intent = {**RANKING_INTERPRETATION, "time": OCTOBER,
+                    "normalized_question": "Which regions had the highest revenue in October 2026?"}
+    chat.script(llm_reply(**first_intent), sql_reply(OCTOBER_RANKING_SQL), completion(json.dumps(good_reply())))
+    chat.reply(envelope(REGION_ROWS))
+    first = chat.ask(session["id"], "Which regions had the highest revenue in October 2026?", headers)
+    assert first["status"] == "completed", first
+
+    chat.script(llm_reply(**{**TOP_THREE, "time": OCTOBER, "uses_conversation": True,
+                             "normalized_question": "Which three regions had the highest revenue in October 2026?"}),
+                sql_reply(OCTOBER_RANKING_SQL), completion(json.dumps(good_reply())))
+    chat.reply(envelope(REGION_ROWS))
+    second = chat.ask(session["id"], "Only the top three", headers)
+    assert second["interpreted_question"] == "Which three regions had the highest revenue in October 2026?", second
+    assert second["follow_up"] is True
+    # Accepted at once: the model was not asked to correct the carried-over period.
+    assert not any("time expression must be copied" in p for p in understanding_prompts(chat))
+
+
+def test_the_latest_answer_names_are_context_but_never_its_figures(chat: Chat) -> None:
+    _, headers = chat.chatter()
+    session = chat.create(headers)
+    chat.happy_path()
+    chat.ask(session["id"], QUESTION, headers)
+    chat.happy_path(interpretation=TOP_THREE)
+    chat.ask(session["id"], "What about the second one?", headers)
+    prompt = understanding_prompts(chat)[-1]
+    context = conversation_section(prompt)
+    assert context is not None and context["previous_turns"][-1]["answer_ranked"][:2] == ["Kerala", "Goa"], context
+    assert "125,000.50" not in prompt and "125000.5" not in prompt
+
+
+def test_older_turns_are_summarised_in_one_line_each(chat_factory: Any) -> None:
+    chat = chat_factory(chat_context_max_turns=1)
+    _, headers = chat.chatter()
+    session = chat.create(headers)
+    for question in (QUESTION, "And only the top three of them?", "What about Goa?"):
+        chat.happy_path(interpretation=TOP_THREE if "three" in question else None)
+        chat.ask(session["id"], question, headers)
+    context = conversation_section(understanding_prompts(chat)[-1])
+    assert context is not None
+    assert len(context["previous_turns"]) == 1 and "interpretation" in context["previous_turns"][0]
+    # The older turn: its standalone wording only, no interpretation.
+    assert context["earlier_questions"] == ["Which regions have the highest revenue?"]
 
 
 def test_the_first_question_of_a_conversation_has_no_context(chat: Chat) -> None:
@@ -116,7 +221,7 @@ def test_context_is_limited_to_the_configured_turns(chat_factory: Any) -> None:
     chat.ask(session["id"], "What about Goa?", headers)
     context = conversation_section(understanding_prompts(chat)[-1])
     assert context is not None and len(context["previous_turns"]) == 1
-    assert "three" in json.dumps(context).lower()
+    assert "three" in json.dumps(context["previous_turns"]).lower()
 
 
 def test_old_turns_age_out_of_the_context(chat: Chat) -> None:

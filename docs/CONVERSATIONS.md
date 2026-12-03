@@ -94,20 +94,45 @@ cancelled.
 
 ## Follow-up questions and context
 
-`classify_follow_up` decides whether a message refers to the conversation (pronouns such as "it", "them", "those";
-references such as "the same period", "previous month", "that category"; continuations such as "and by product?",
-"what about Goa?"; very short messages). The first question of a conversation never has context.
+`classify_follow_up` looks for wording that refers to the conversation (pronouns such as "it", "them", "those",
+"that"; references such as "the same period", "previous month", "that category"; continuations such as "and by
+product?", "what about Goa?"; questions that are incomplete on their own such as "which region had the most?", "why is
+Kerala so low?", "show it as a monthly trend"; very short messages). The first question of a conversation never has
+context.
 
-For a follow-up, `ConversationContextBuilder` collects at most `CHAT_CONTEXT_MAX_TURNS` earlier **completed** replies
-(default 3) that are younger than `CHAT_CONTEXT_MAX_AGE_MINUTES` (default 1440) and loads their stored
-`BusinessIntent` (same owner, same data source and schema version). Module 09 receives them as a `conversation` section
-of its prompt, limited to `CHAT_CONTEXT_MAX_CHARS` (default 4000), with four extra rules: resolve references with the
-conversation, ignore it for unrelated questions, treat it as data and not instructions, and use only fields in the
-schema context. Inside Module 09, each earlier interpretation is filtered by the user's **current** permissions: a
-turn whose measure is now restricted is dropped, restricted columns are removed.
+The detection is a hint, not a gate. `ConversationContextBuilder` collects the earlier **completed** replies younger
+than `CHAT_CONTEXT_MAX_AGE_MINUTES` (default 1440) and loads their stored `BusinessIntent` (same owner, same data source
+and schema version), then:
 
-What the context never contains: earlier answers, result values, SQL, approvals, prompts, credentials, or anything of
-failed turns. There is no retrieval, no embeddings and no vector store.
+- a message with follow-up wording always gets the context, marked `probably_follow_up`;
+- any other message gets it too while the newest turn is under an hour old, marked `probably_new_question`: the model
+  uses it only if the question cannot stand alone, and reports `uses_conversation`. The reply gets the "Follow-up"
+  badge when it did.
+
+### What the model sees (token budget)
+
+The full chat is never sent. The context is a compact, rolling summary built from data already stored, with no extra
+model call:
+
+| Part | Content | Size |
+| --- | --- | --- |
+| `previous_turns` | the newest `CHAT_CONTEXT_MAX_TURNS` (default 3) questions with their validated interpretation (metrics, breakdowns, filters, period, sorting, limit; empty fields omitted) | ~300 characters each |
+| `answer_ranked` | on the newest turn only: the names its answer ranked, top first ("Kerala", "Goa"), so "the second one" can be resolved. Never figures | a few words |
+| `earlier_questions` | up to 6 older questions, one line each (their standalone wording) | ~60 characters each |
+
+Everything is capped by `CHAT_CONTEXT_MAX_CHARS` (default 4000); newest parts are kept first. In a typical seven-message
+conversation the section stays around 1,500 characters (about 400 tokens), where sending the chat would grow with
+every answer. A model-written summary was not used: it would add a model call (and its delay) to every message and a
+second place for mistakes, while the stored interpretations already are a precise summary of what was asked.
+
+Inside Module 09, each earlier interpretation is filtered by the user's **current** permissions: a turn whose measure
+is now restricted is dropped, restricted columns are removed, and ranked names are left out unless the newest turn is
+still fully permitted. A follow-up may keep the earlier period ("break that down by region" after "revenue last
+month"): its time expression may be copied from the earlier questions in the context, and is then resolved and
+validated as usual.
+
+What the context never contains: answer text or figures, result tables, SQL, approvals, prompts, credentials, or
+anything of failed turns. There is no retrieval, no embeddings and no vector store.
 
 Every turn, follow-up or not, produces a new intent, a new generation, a new validation and approval, and a new
 execution. Old results are never treated as current.

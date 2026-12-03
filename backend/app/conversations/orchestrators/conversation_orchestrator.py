@@ -45,6 +45,7 @@ from app.ai.sql_security.schemas.result import ValidationStatus
 from app.ai.understanding.schemas.api import UnderstandRequest
 from app.ai.understanding.schemas.intent import CLARIFICATION_KEY_PATTERN, MAX_QUESTION_CHARS, BusinessIntent
 from app.conversations.context.context_builder import BuiltContext, ConversationContextBuilder, PendingClarification
+from app.conversations.context.follow_up import FollowUpDecision
 from app.conversations.orchestrators.services import PipelineServices
 from app.conversations.policies.limits import ChatLimits
 from app.conversations.policies.pipeline import (
@@ -375,6 +376,10 @@ class ConversationOrchestrator:
             failure = Failure.SCHEMA_UNAVAILABLE if exc.code == "SCHEMA_NOT_AVAILABLE" else Failure.INTENT_REJECTED
             raise _Stop(failure, exc.message if failure == Failure.INTENT_REJECTED else None) from exc
         turn.ids["intent_id"] = str(response.intent_id)
+        if turn.context is not None and turn.context.implicit and response.used_conversation:
+            # No follow-up wording, but the model resolved the message with the conversation ("why is Kerala so low?").
+            turn.context.follow_up = FollowUpDecision(True, (*turn.context.follow_up.reasons, "model_used_conversation"))
+            turn.details["follow_up"] = turn.context.describe()
         if response.intent is not None:
             await self._artifact(turn, "business_intent", response.intent_id,
                                  {"status": response.status, "intent_type": response.intent.intent_type.value})

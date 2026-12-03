@@ -345,6 +345,8 @@ class QuestionUnderstandingService:
                 row_level_restrictions=intent.permission_context.row_level_restrictions,
             ),
             explanation=self._explanation(intent, clarification),
+            used_conversation=bool(run.conversation is not None and (
+                output.uses_conversation or (output.uses_conversation is None and run.conversation.likely_follow_up))),
             provider=run.provider,
             model=run.model,
             latency_ms=_elapsed(run),
@@ -377,7 +379,8 @@ class QuestionUnderstandingService:
             problems, correctable, parsed = self._parse(response.content)
             validated: ValidatedInterpretation | None = None
             if parsed is not None:
-                validated = validator.validate(question, parsed)
+                validated = validator.validate(
+                    question, parsed, run.conversation.time_sources() if run.conversation else ())
                 if not validated.issues:
                     return parsed, validated
                 problems = [i for i in validated.issues]

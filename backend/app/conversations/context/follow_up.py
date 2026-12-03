@@ -1,21 +1,40 @@
 """Deterministic follow-up detection.
 
-Decides whether a message refers to earlier turns ("compare it with the previous
-month", "now show only the electronics category") or is a new, standalone
-question. Only a follow-up gets conversation context; a new question is
-interpreted exactly as on the question page, so history can never change its
-meaning. The model still makes the final reading of a follow-up (it sees the
-earlier interpretation and may decide the question is new after all), but it
-never receives history the backend did not choose to give it.
-
-The rules are plain word patterns with documented reasons, so the decision is
+Decides whether a message clearly refers to earlier turns ("compare it with the
+previous month", "now show only the electronics category", "which region had
+the most?"). Plain word patterns with documented reasons, so the decision is
 testable and explainable in the message details.
+
+The decision is a hint, not a gate: managers ask follow-ups in many ways no
+pattern list covers ("why is Kerala so low", "which customer was the biggest
+contributor?"). When a recent turn exists, the context builder also gives the
+model a compact summary of the conversation for a message these patterns call
+new, marked as probably new, and the model decides whether the message leans on
+it (see ``CONVERSATION_RULES``). It never receives history the backend did not
+choose to give it.
 """
 
 import re
 from dataclasses import dataclass
 
-_PRONOUN = re.compile(r"\b(it|its|them|they|those|these|that one|this one|the same)\b", re.IGNORECASE)
+_TIME_WORD = r"(year|month|week|quarter|day|time|morning|evening|fiscal|financial|fy|season|period)"
+_PRONOUN = re.compile(
+    r"\b(it|its|them|they|their|those|these|the same|the (first|second|third|top|last|bottom) one)\b"
+    # "that"/"this" as a reference ("break that by region", "why is this low?"), not "this year" or "customers that"
+    rf"|\b(of|in|on|for|from|with|to|compare|break|show|split|sort|filter|is|was|about|do|does|did|redo|repeat|chart|plot|explain)"
+    rf"\s+(that|this)\b(?!\s+{_TIME_WORD})"
+    r"|\b(that|this)(\s+one)?\s*[?.!]*$",
+    re.IGNORECASE)
+# A superlative or comparison with nothing to rank: "which region had the most?", "who was the biggest contributor?".
+_DANGLING = re.compile(
+    r"\bthe (most|least|highest|lowest|biggest|smallest|largest|best|worst|top|bottom)\s*[?.!]*$"
+    r"|\b(biggest contributor|main driver|instead|over time"
+    r"|as an? (chart|graph|table|trend|list|percentage|share)|in (a )?(chart|graph|table) form"
+    r"|(monthly|weekly|daily|quarterly|yearly) (trend|breakdown|split))\b"
+    r"|\b(why|how come)\b.*\b(low|high|drop|dropped|fall|fell|rise|rose|grow|grew|increase|increased|decrease"
+    r"|decreased|different)\b",
+    re.IGNORECASE,
+)
 _REFERENCE = re.compile(
     r"\b(same (period|month|quarter|year|week|metric|measure|time|filter|data)"
     r"|previous (one|period|result|answer)|prior period|that (category|region|product|customer|metric|period"
@@ -51,6 +70,8 @@ def classify_follow_up(message: str, *, has_previous_turn: bool) -> FollowUpDeci
         reasons.append("explicit_reference")
     if _CONTINUATION.search(message):
         reasons.append("continuation")
+    if _DANGLING.search(message.strip()):
+        reasons.append("incomplete_on_its_own")
     if len(_WORD.findall(message)) <= SHORT_FOLLOW_UP_WORDS:
         reasons.append("short_message")
     return FollowUpDecision(bool(reasons), tuple(reasons))

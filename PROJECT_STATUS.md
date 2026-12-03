@@ -54,9 +54,11 @@ execution, authorization, result) is reused. Route handlers never generate, vali
 - **Messages**: gap-free ordering under a conversation row lock; idempotent `client_message_id`; one unfinished reply
   per conversation (partial unique index, `409` otherwise); text validation; per-user rate limit plus the modules' own
   limits; cancellation honoured only before execution (row lock shared with the orchestrator).
-- **Follow-ups**: rule-based detection; up to 3 earlier completed turns (configurable, 24 h old at most) are given to
-  Module 09 as their stored intents, filtered by the user's current permissions inside Module 09. Never earlier
-  answers, results, SQL or failed turns. No RAG, embeddings or vector store.
+- **Follow-ups**: a compact rolling summary (no extra model call): the newest 3 completed turns (configurable, 24 h old
+  at most) as their stored intents, up to 6 older questions in one line each, and the names the newest answer ranked,
+  filtered by the user's current permissions inside Module 09. Rule-based detection is a hint: within an hour of the
+  last turn the model also gets the context for other messages, marked as probably new. Never answer figures,
+  results, SQL or failed turns. No RAG, embeddings or vector store.
 - **Clarifications**: multi-round (3 by default), expiring (60 min), answered keys passed back so a question is never
   repeated, "ask something else instead".
 - **Status stream**: events stored per reply and served as SSE with replay (`after` / `Last-Event-ID`); the reply
@@ -123,8 +125,8 @@ verified; `alembic check` clean.
   `interrupted` or `execution_outcome_unknown`; nothing is re-run.
 - The status stream's notifications are in-process; the stream also polls the database, so it works but is slower
   if the reply ran in another process.
-- Follow-up detection is rule-based (English phrasing); an unclassified follow-up is answered as a standalone
-  question.
+- Follow-up detection is rule-based (English phrasing); an unclassified follow-up still gets the context within an
+  hour of the previous turn, and the model decides.
 - Search hides matches in withheld answers; its total counts only the current page's hidden matches.
 - Not verified here against a live AI provider or company API (mocked in tests, as in earlier modules).
 

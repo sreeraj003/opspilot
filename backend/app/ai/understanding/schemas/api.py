@@ -71,6 +71,8 @@ class UnderstandingResponse(BaseModel):
     explanation: str
     # For status "conversation": the reply to a greeting, thanks or "what can you do" (never contains figures).
     reply: str | None = None
+    # Follow-ups (chat only): whether the interpretation took anything from earlier turns.
+    used_conversation: bool = False
     provider: str | None = None
     model: str | None = None
     latency_ms: int
