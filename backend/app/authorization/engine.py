@@ -35,10 +35,11 @@ Precedence (no last-write-wins anywhere):
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.authorization.cache import AuthorizationCache
@@ -59,6 +60,7 @@ from app.core.authorization import (
     system_codes,
 )
 from app.models.rbac import AssignmentType
+from app.models.schema_registry import SchemaColumn, SchemaSource, SchemaTable
 from app.models.user import User
 from app.repositories.rbac_repository import AssignmentRepository, AuthorizationStateRepository
 from app.repositories.user_repository import UserRepository
@@ -606,6 +608,66 @@ def ai_context(effective: EffectiveAccess) -> dict[str, Any]:
     }
 
 
+# --- built-in data access of the Chat permission ----------------------------------------------------
+
+CHAT_PERMISSION_KEY = "chat"
+CHAT_DATA_ACTION = "view"
+CHAT_DATA_OPERATIONS = ["aggregate", "read"]
+
+
+def chat_data_policy(columns_by_table: dict[str, list[str] | None]) -> dict[str, Any]:
+    """The data the Chat permission reaches: every active table of every active registered schema.
+
+    ``columns_by_table`` maps ``schema.table`` to ``None`` (every column) or to the columns that are
+    not marked sensitive. Administrators no longer manage table or column access by hand.
+    """
+    tables = sorted(columns_by_table)
+    columns: list[str] = []
+    for table in tables:
+        names = columns_by_table[table]
+        if names is None:
+            columns.append(f"{table}.*")
+        else:
+            columns.extend(f"{table}.{name}" for name in names)
+    return {
+        "version": 1,
+        "effect": ALLOW,
+        "allowed_tables": tables,
+        "allowed_columns": columns,
+        "allowed_operations": list(CHAT_DATA_OPERATIONS),
+        "row_filters": [],
+    }
+
+
+def with_chat_data(effective: EffectiveAccess, columns_by_table: dict[str, list[str] | None]) -> EffectiveAccess:
+    """Adds the Chat permission's built-in data grant to ``effective``.
+
+    Applies only when the user can chat and holds no data permission of their own, so the built-in
+    access never widens an older, narrower data permission. Deny policies still apply on top.
+    """
+    if Permission.AI_CHAT_USE not in effective.system_permissions or not columns_by_table:
+        return effective
+    if any(g.resource_type == DATA_RESOURCE_TYPE for g in effective.allows):
+        return effective
+    source = next(
+        (g for g in effective.allows if g.resource_type == SYSTEM_RESOURCE_TYPE and g.key == CHAT_PERMISSION_KEY), None
+    )
+    grant = Grant(
+        permission_id=source.permission_id if source else uuid.UUID(int=0),
+        key=CHAT_PERMISSION_KEY,
+        name=source.name if source else "Chat",
+        resource_type=DATA_RESOURCE_TYPE,
+        action=CHAT_DATA_ACTION,
+        policy=chat_data_policy(columns_by_table),
+        is_system=True,
+        source=source.source if source else "role",
+        role_key=source.role_key if source else None,
+        assignment_type=AssignmentType.GRANT,
+        expires_at=source.expires_at if source else None,
+    )
+    return replace(effective, allows=(*effective.allows, grant))
+
+
 # --- the engine -------------------------------------------------------------------------------------
 
 
@@ -616,6 +678,7 @@ class AuthorizationEngine:
         self._assignments = AssignmentRepository(session)
         self._state = AuthorizationStateRepository(session)
         self._users = UserRepository(session)
+        self._chat_tables: dict[str, list[str] | None] | None = None
 
     async def revision(self) -> int:
         return await self._state.current_revision()
@@ -694,7 +757,55 @@ class AuthorizationEngine:
         if not is_live(user):
             return effective_from(ResolvedAccess(user.id, 0, (), ()), user, now)
         access = (await self.resolve_many([user.id], fresh=fresh, now=now))[user.id]
-        return effective_from(access, user, now)
+        effective = effective_from(access, user, now)
+        if Permission.AI_CHAT_USE in effective.system_permissions:
+            effective = with_chat_data(effective, await self.chat_tables(fresh=fresh))
+        return effective
+
+    async def chat_tables(self, *, fresh: bool = False) -> dict[str, list[str] | None]:
+        """Active tables of active registered schemas, for the Chat permission's built-in data access.
+
+        Read from the schema registry (not cached across requests), so a newly registered or
+        deactivated table counts at once. Columns marked sensitive are left out.
+        """
+        if self._chat_tables is not None and not fresh:
+            return self._chat_tables
+        live_tables = (
+            select(SchemaTable.id, SchemaTable.schema_name, SchemaTable.table_name)
+            .join(SchemaSource, SchemaSource.id == SchemaTable.schema_source_id)
+            .where(
+                SchemaTable.is_active.is_(True),
+                SchemaTable.deleted_at.is_(None),
+                SchemaSource.is_active.is_(True),
+                SchemaSource.deleted_at.is_(None),
+            )
+        )
+        tables = (await self._session.execute(live_tables)).all()
+        ids = [row.id for row in tables]
+        columns: dict[uuid.UUID, list[tuple[str, bool]]] = {i: [] for i in ids}
+        if ids:
+            rows = await self._session.execute(
+                select(SchemaColumn.table_id, SchemaColumn.column_name, SchemaColumn.is_sensitive)
+                .where(SchemaColumn.table_id.in_(ids), SchemaColumn.is_active.is_(True), SchemaColumn.deleted_at.is_(None))
+                .order_by(SchemaColumn.ordinal_position, SchemaColumn.column_name)
+            )
+            for table_id, name, sensitive in rows:
+                columns[table_id].append((name, sensitive))
+        names: dict[str, list[str]] = {}
+        sensitive: dict[str, set[str]] = {}
+        for row in tables:  # the same name can exist in two schema sources: a column sensitive in either is left out
+            name = f"{row.schema_name}.{row.table_name}"
+            names.setdefault(name, [])
+            for column, is_sensitive in columns[row.id]:
+                names[name].append(column)
+                if is_sensitive:
+                    sensitive.setdefault(name, set()).add(column.lower())
+        result: dict[str, list[str] | None] = {}
+        for name, cols in names.items():
+            hidden = sensitive.get(name)
+            result[name] = None if not hidden else list(dict.fromkeys(c for c in cols if c.lower() not in hidden))
+        self._chat_tables = {k: v for k, v in result.items() if v is None or v}
+        return self._chat_tables
 
     async def system_permissions(self, user: User) -> frozenset[Permission]:
         if user.is_superuser and is_live(user):

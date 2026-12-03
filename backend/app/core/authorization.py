@@ -175,13 +175,14 @@ _ADMIN_MANAGE = _ADMIN_VIEW | _codes(
     Permission.AI_SQL_EXECUTION_READ_ALL,
 )
 
-# The permissions administrators see and assign. Data access (which tables, columns and rows)
-# is never part of these: it always comes from data permissions.
+# The fixed set of permissions administrators pick from. There are no custom permissions: each
+# one manages what it needs internally. Chat reaches every active table of every active registered
+# schema (columns marked sensitive are left out), see ``app.authorization.engine.with_chat_data``.
 SYSTEM_PERMISSIONS: tuple[SystemPermissionDefinition, ...] = (
     SystemPermissionDefinition(
         "chat",
         "Chat",
-        "Ask questions in chat and get answers, tables and charts. Only data the user's data permissions allow is used.",
+        "Ask questions in chat and get answers, tables and charts from every connected data source. Columns marked sensitive are never used.",
         PermissionGroup.USE,
         True,
         _CHAT,

@@ -1,40 +1,46 @@
 # Permissions
 
-OpsPilot has two kinds of permissions. Set access up in this order: **Permissions → Roles → Users**.
+Permissions are a **fixed, built-in set**. Administrators pick from them; they cannot create, edit or delete
+permissions, and nobody manages table or column access by hand. Set access up in this order:
+**Permissions → Roles → Users** (add permissions to a role, give the role to people).
 
-1. **Built-in permissions** say what people can do. There are eight, grouped by use case:
+| Group | Permission (key) | What it allows |
+| --- | --- | --- |
+| Use OpsPilot | Chat (`chat`) | Ask questions in chat and get answers, tables and charts from every connected data source. Covers every step of a question: understanding it, writing, checking and running the SQL, and the answer. |
+| Use OpsPilot | View SQL (`sql.view`) | See the SQL query behind each answer. |
+| Use OpsPilot | Export results (`results.export`) | Download results as CSV, Excel or PDF. |
+| Data sources | View data sources (`data_sources.view`) | See imported schemas, connectors (never credentials) and business terms. |
+| Data sources | Manage data sources (`data_sources.manage`) | Import and edit schemas, set up and test connectors, edit business terms. |
+| Monitoring | View monitoring (`monitoring.view`) | Audit log, usage, AI provider status and test. |
+| Administration | View users and access (`administration.view`) | See users, roles, permissions and settings; check a user's access. |
+| Administration | Administer OpsPilot (`administration.manage`) | Manage users, roles, permissions and settings. Only the built-in Administrator role has it. |
 
-   | Group | Permission (key) | What it allows |
-   | --- | --- | --- |
-   | Use OpsPilot | Chat (`chat`) | Ask questions in chat and get answers, tables and charts. Covers every step of a question: understanding it, writing, checking and running the SQL, and the answer. |
-   | Use OpsPilot | View SQL (`sql.view`) | See the SQL query behind each answer. |
-   | Use OpsPilot | Export results (`results.export`) | Download results as CSV, Excel or PDF. |
-   | Data sources | View data sources (`data_sources.view`) | See imported schemas, connectors (never credentials) and business terms. |
-   | Data sources | Manage data sources (`data_sources.manage`) | Import and edit schemas, set up and test connectors, edit business terms. |
-   | Monitoring | View monitoring (`monitoring.view`) | Audit log, usage, AI provider status and test. |
-   | Administration | View users and access (`administration.view`) | See users, roles, permissions and settings; check a user's access. |
-   | Administration | Administer OpsPilot (`administration.manage`) | Manage users, roles, permissions and settings. Only the built-in Administrator role has it. |
+Each one grants a fixed set of internal codes (`app.core.authorization.SYSTEM_PERMISSIONS`) that the API routes
+check. Administrators never see or assign those codes. Each permission works on its own:
 
-   Each one grants a fixed set of internal codes (`app.core.authorization.SYSTEM_PERMISSIONS`) that the API routes
-   check. Administrators never see or assign those codes.
-2. **Data permissions** say which data people can ask about: tables, columns, operations and row filters. A data
-   permission remembers the imported schema (data source) its tables came from, and the data source can be changed
-   later on the permission's page.
+- **Chat** looks after data access itself. It reaches every active table of every active imported schema
+  (`app.authorization.engine.with_chat_data`). Columns marked **sensitive** in the schema are never used. A table
+  added, deactivated or removed in the schema registry counts on the next question; nothing else needs updating.
+  The SQL guard still checks every query (read-only, limits, a working connector for the schema).
+- **View SQL** and **Export results** add to Chat: with Chat alone people get answers but not the SQL or downloads.
+- A direct **Deny** of a permission on a user's page takes it away from that person even when a role grants it.
 
-Chat, View SQL and Export results only ever apply to data the user's data permissions allow. Deny policies can still
-switch export or SQL viewing off (`deny_export`, `deny_sql_view`).
+**Upgrading (migration 0018).** Custom permissions (the old data permissions with tables, columns and row filters,
+and any other custom permission) are retired: their role and user assignments are revoked and the permissions are
+soft-deleted, with history kept. Built-in permissions and every role and user assignment of them are untouched, so
+people keep Chat, View SQL, Export results and the rest. `alembic downgrade 0017` restores the custom permissions.
 
-**Upgrading from the fine-grained permissions (migration 0017).** Roles and users keep working: each gets the
-built-in permission that covers what it held (for example `ai.sql.execute` → Chat). View SQL goes to holders of a
-data permission that allowed SQL viewing, and Export results to holders of `ai.sql.result.export` together with a
-data permission that allowed export. The old permissions are revoked and soft-deleted (history is kept).
+**Upgrading from the fine-grained permissions (migration 0017).** Each role and user got the built-in permission
+that covers what it held (for example `ai.sql.execute` → Chat).
+
+The rest of this document describes the engine's internal policy format. It is kept for the API and for the
+engine's own data grant (Chat's data access uses it); administrators do not use it.
 
 ## Policy format (version 1)
 
 A permission's `policy_definition` describes **what** it allows or denies, as structured JSON data. It is never
-code: there are no expressions, no SQL fragments, and nothing in it is evaluated. Administrators normally build
-policies with the form on **Permissions → Create permission**; this document is the reference for the stored
-format, for API clients and for later modules (SQL security reads the normalized form).
+code: there are no expressions, no SQL fragments, and nothing in it is evaluated. This document is the
+reference for the stored format and for later modules (SQL security reads the normalized form).
 
 The server validates every policy (`POST /api/v1/permissions`, `PATCH /api/v1/permissions/{id}` and
 `POST /api/v1/permissions/validate-policy`) and stores it **normalized**: defaults filled in, columns qualified with
@@ -156,8 +162,8 @@ example `["policy_definition", "row_filters", "0", "operator"]`.
    and columns are removed, `excluded_rows` are added as `NOT (...)` conditions to every affected table, and
    `deny_export` / `deny_sql_view` switch those flags off.
 7. The administrator-only permission `administration.manage` (users, settings, roles, permissions, access
-   assignment) counts only through the built-in **Administrator** role. Administrators get **no implicit data
-   access**: reading business data always needs an explicit data permission.
+   assignment) counts only through the built-in **Administrator** role. Business data comes from the Chat
+   permission (see above), for administrators like anyone else.
 
 The result is a structured `AuthorizationDecision` (`allowed`, `decision_reason`, `allowed_tables`,
 `allowed_columns`, `denied_columns`, `allowed_operations`, `row_filters`, export and SQL-view flags, the policy

@@ -9,7 +9,7 @@ export const RoleDetailPage = lazy(() => import("@/pages/RoleDetailPage").then((
 export const PermissionsPage = lazy(() => import("@/pages/PermissionsPage").then((m) => ({ default: m.PermissionsPage })));
 export const SchemasPage = lazy(() => import("@/pages/SchemasPage").then((m) => ({ default: m.SchemasPage })));
 export const SchemaDetailPage = lazy(() => import("@/pages/SchemaDetailPage").then((m) => ({ default: m.SchemaDetailPage })));
-export const PermissionEditorPage = lazy(() => import("@/pages/PermissionEditorPage").then((m) => ({ default: m.PermissionEditorPage })));
+export const PermissionDetailPage = lazy(() => import("@/pages/PermissionDetailPage").then((m) => ({ default: m.PermissionDetailPage })));
 export const ConnectorsPage = lazy(() => import("@/pages/ConnectorsPage").then((m) => ({ default: m.ConnectorsPage })));
 export const ConnectorDetailPage = lazy(() => import("@/pages/ConnectorDetailPage").then((m) => ({ default: m.ConnectorDetailPage })));
 export const AIProviderPage = lazy(() => import("@/pages/AIProviderPage").then((m) => ({ default: m.AIProviderPage })));
