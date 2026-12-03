@@ -282,6 +282,13 @@ class SQLGenerationService:
         if await authorize_references(self._engine, user.id, permissions, _registry_spelling(needed, schema), operation) is None:
             return self._denied(run)
 
+        context.guard_limits = {
+            "max_tables": self._settings.ai_sql_guard_max_tables,
+            "max_joins": self._settings.ai_sql_guard_max_joins,
+            "max_subqueries": self._settings.ai_sql_guard_max_subqueries,
+            "max_ctes": self._settings.ai_sql_guard_max_ctes,
+        }
+
         # 5-9. prompt, model, parse, validate (bounded regeneration)
         outcome = await self._ask(user, run, context)
         if outcome.status == GenerationStatus.CLARIFICATION_REQUIRED:
@@ -332,6 +339,10 @@ class SQLGenerationService:
                 assert output.sql is not None
                 preliminary = validator.validate(output.sql)
                 issues = [*preliminary.issues, *issues]
+                if not issues and preliminary.sql is not None:
+                    # The guard's own structure, join and complexity rules, checked now so the model can still
+                    # correct the query. Advisory only: Module 11 validates the stored SQL again, in full.
+                    issues = await self._guard_preview(context, preliminary.sql)
                 run.validation = PreliminaryValidationStatus.PASSED if not issues else PreliminaryValidationStatus.FAILED
                 if not issues:
                     run.issues = []
@@ -351,6 +362,31 @@ class SQLGenerationService:
             )
             # Only our own messages; the context (and so the permitted schema) stays exactly the same.
             conversation = feedback_messages(messages, response.content, [i.message for i in issues])
+
+    async def _guard_preview(self, context: SQLGenerationContext, sql: str) -> list[SQLIssue]:
+        """Join and complexity problems the security guard would reject, as correctable feedback for the model."""
+        from app.ai.sql_security.policies.limits import GuardOptions
+        from app.ai.sql_security.services.inspector import AccessDecision, SQLSecurityInspector
+        from app.ai.sql_security.validators.violations import Category
+
+        async def allow(_referenced: dict[str, set[str]], _operation: str) -> AccessDecision:
+            return AccessDecision(allowed=True, revision=0)
+
+        outcome = await SQLSecurityInspector(context.schema, context.dialect, GuardOptions.from_settings(self._settings)
+                                             ).inspect(sql, allow)
+        issues: list[SQLIssue] = []
+        for v in outcome.violations:
+            if v.category not in (Category.JOIN_NOT_ALLOWED, Category.COMPLEXITY_LIMIT):
+                continue  # everything else is decided by the real guard, with the user's permissions
+            message = v.message
+            if v.category == Category.JOIN_NOT_ALLOWED:
+                message += (" Join tables only on the listed relationships. To compare with a latest date, a total or"
+                            " another computed value, use a subquery in WHERE (for example x.order_date = (SELECT"
+                            " MAX(y.order_date) FROM schema.table AS y)) instead of joining to it.")
+            elif v.category == Category.COMPLEXITY_LIMIT:
+                message += " Use fewer subqueries and tables: keep only the most important figures."
+            issues.append(SQLIssue(v.code, message))
+        return issues
 
     @staticmethod
     def _parse(content: str) -> tuple[LLMSQLOutput | None, list[SQLIssue]]:

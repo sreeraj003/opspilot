@@ -515,7 +515,10 @@ class PreliminarySQLValidator:
                     )
             if not pairs:
                 result.issues.append(
-                    SQLIssue("join_without_relationship", "A join does not compare columns of a registered relationship.")
+                    SQLIssue("join_without_relationship",
+                             "A join does not compare columns of a registered relationship. Join tables only on the "
+                             "listed relationships; to compare with a latest date, a total or another computed value, "
+                             "use a subquery in WHERE instead of joining to it.")
                 )
 
     def _check_aggregation(self, scope: Scope, result: PreliminaryResult) -> None:
