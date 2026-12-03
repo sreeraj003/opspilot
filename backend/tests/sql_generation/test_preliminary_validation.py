@@ -369,7 +369,7 @@ def test_context_refuses_intents_that_need_restricted_or_unregistered_fields() -
 
 
 def test_prompt_is_versioned_and_states_the_rules() -> None:
-    assert PROMPT_VERSION == "sql-generation-v3"
+    assert PROMPT_VERSION == "sql-generation-v4"
     for rule in ("SELECT *", "relationships", "dialect", "clarification_required", "INSERT", "DROP", "never claim"):
         assert rule.lower() in SYSTEM_PROMPT.lower()
     messages = build_messages(context().payload())
@@ -466,3 +466,86 @@ def test_quoted_dotted_name_outside_the_context_is_not_split_and_explains_the_qu
 
 def test_prompt_says_not_to_quote_schema_and_table_together() -> None:
     assert "Never put schema.table inside one pair of quotes" in SYSTEM_PROMPT
+
+
+# --- schema.table.column rewritten to alias.column ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        (
+            "SELECT SUM(sales.orders.total_amount) AS revenue FROM sales.orders",
+            "SELECT SUM(orders.total_amount) AS revenue FROM sales.orders",
+        ),
+        (
+            "SELECT SUM(sales.orders.total_amount) AS revenue FROM sales.orders AS o",
+            "SELECT SUM(o.total_amount) AS revenue FROM sales.orders AS o",
+        ),
+    ],
+)
+def test_schema_qualified_columns_are_rewritten_to_the_table_alias(sql: str, expected: str) -> None:
+    """Models write sales.orders.total_amount; the security guard accepts alias.column only."""
+    result = PreliminarySQLValidator(context()).validate(sql)
+
+    assert result.passed, result.issues
+    assert result.sql is not None and " ".join(result.sql.split()) == expected
+    assert result.referenced_columns == ["sales.orders.total_amount"]
+
+
+def test_schema_qualified_columns_in_joins_and_subqueries_are_rewritten() -> None:
+    sql = (
+        "SELECT sales.customers.region, SUM(sales.orders.total_amount) AS revenue FROM sales.orders "
+        "JOIN sales.customers AS c ON sales.orders.customer_id = sales.customers.id "
+        "GROUP BY sales.customers.region ORDER BY revenue DESC LIMIT 5"
+    )
+    result = PreliminarySQLValidator(context(ranking_intent())).validate(sql)
+
+    assert result.passed, result.issues
+    assert result.sql is not None and "sales.orders." not in result.sql and "sales.customers." not in result.sql
+    assert "c.region" in result.sql and "orders.customer_id = c.id" in result.sql
+
+
+def test_quoted_one_name_table_with_columns_ends_up_alias_qualified() -> None:
+    result = PreliminarySQLValidator(context()).validate('SELECT SUM("sales.orders".total_amount) AS revenue FROM "sales.orders"')
+
+    assert result.passed, result.issues
+    assert result.sql is not None
+    assert " ".join(result.sql.split()) == "SELECT SUM(orders.total_amount) AS revenue FROM sales.orders"
+
+
+def test_schema_qualified_column_for_a_table_used_twice_asks_the_model_for_the_alias() -> None:
+    sql = (
+        "SELECT SUM(sales.orders.total_amount) AS revenue FROM sales.orders AS a "
+        "JOIN sales.orders AS b ON a.id = b.id"
+    )
+    result = PreliminarySQLValidator(context()).validate(sql)
+
+    assert "column_qualification" in [i.code for i in result.issues]
+    assert result.sql is None
+
+
+def test_rewritten_sql_passes_the_security_guard() -> None:
+    from tests.sql_security.helpers import inspect_sql
+
+    result = PreliminarySQLValidator(context()).validate(
+        "SELECT SUM(sales.orders.total_amount) AS revenue FROM sales.orders WHERE sales.orders.status = 'paid'"
+    )
+    assert result.passed, result.issues
+    outcome = inspect_sql(result.sql)  # type: ignore[arg-type]
+    assert outcome.approved, outcome.violations
+
+
+def test_prompt_says_to_qualify_columns_with_the_alias() -> None:
+    assert "never schema.table.column" in SYSTEM_PROMPT
+
+
+def test_chat_explains_rejections_in_plain_words() -> None:
+    from app.conversations.policies.plain_reasons import DEFAULT_REASON, plain_reason
+
+    connector = plain_reason("connector_unavailable")
+    assert "Activate" in connector and "connector_unavailable" not in connector
+    assert plain_reason("schema_reference") == DEFAULT_REASON
+    assert plain_reason(None) == DEFAULT_REASON
+    for category in ("permission_denied", "result_limit", "complexity_limit", "schema_reference"):
+        assert "alias" not in plain_reason(category) and "SQL" not in plain_reason(category)

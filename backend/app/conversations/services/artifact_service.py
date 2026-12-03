@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.understanding.schemas.intent import BusinessIntent
 from app.conversations.orchestrators.services import PipelineServices
+from app.conversations.policies.plain_reasons import APPROVED_SUMMARY, plain_reason
 from app.conversations.repositories.chat_repository import ChatRepository
 from app.conversations.schemas.api import ArtifactList, ArtifactView
 from app.core.authorization import Permission
@@ -113,11 +114,12 @@ class ArtifactResolver:
 
     async def _security_validation(self, user: User, row: ChatMessageArtifact) -> dict[str, Any] | str:
         view = await self._services.validation.get_validation(user, row.artifact_reference_id, auditor=False)
+        # Plain words for the person asking; the guard's technical messages stay on the admin pages.
         return {
             "status": view.status.value,
             "approved": view.approved,
-            "summary": view.summary,
-            "messages": [m.message for m in view.validation_errors][:10],
+            "summary": APPROVED_SUMMARY if view.approved else plain_reason(view.rejection_category),
+            "messages": [],
             "warnings": list(view.warnings)[:10],
             "row_restrictions_applied": bool(view.applied_row_restrictions),
             "validated_at": view.validated_at.isoformat(),
