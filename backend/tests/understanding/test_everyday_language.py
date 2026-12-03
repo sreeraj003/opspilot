@@ -1,6 +1,9 @@
 """Everyday business language: concepts worked out from the data, and replies to general messages (pure unit tests)."""
 
+import json
+
 import pytest
+from pydantic import ValidationError
 
 from app.ai.sql_generation.validators.sql_validator import PreliminarySQLValidator
 from app.ai.understanding.schemas.intent import AggregationType, MetricRequest
@@ -119,7 +122,7 @@ def test_replies_describe_only_permitted_data_and_never_contain_figures() -> Non
         assert not any(ch.isdigit() for ch in text.replace("top 5", "")), text
         assert "payroll" not in text.lower() and "salar" not in text.lower()
     overview = general_messages.reply("data_overview", schema, permissions)
-    assert "customer orders" in overview and "products we sell" in overview and "customers" in overview
+    assert "orders, customers and products" in overview
     assert "Who are our top 5 customers?" in overview
     friendly = general_messages.reply("other", schema, permissions, model_reply="Happy to help with that.")
     assert friendly.startswith("Happy to help with that.")
@@ -138,3 +141,70 @@ def test_casual_wording_still_finds_the_tables_that_answer_it() -> None:
 
     vague = selector.select("how are we doing?", schema, candidates=permitted, max_tables=4)
     assert vague.tables and "sales.orders" in vague.tables and "hr.payroll" not in vague.tables
+
+
+# --- what the real model sends (nemotron, 2 Dec 2026) -----------------------------------------------------------
+
+# "What were total sales last month?": the model names "Revenue" from the schema's descriptive glossary (no business
+# term is registered) and writes null for an empty sorting list. Both used to end in "Didn't quite catch that".
+REAL_TOTAL_SALES_REPLY = {
+    "intent_type": "aggregation", "normalized_question": "What was the total sales amount last month?", "confidence": 0.95,
+    "metrics": [{"concept": "total sales", "business_term": "Revenue", "table": "sales.orders", "column": "total_amount",
+                 "aggregation": "sum", "derived_from": [], "definition": None}],
+    "dimensions": [], "attributes": [],
+    "filters": [{"table": "sales.orders", "column": "status", "operator": "in", "value": ["placed", "shipped", "delivered"],
+                 "value_type": "string"}],
+    "time": {"expression": "last month", "kind": "last_month", "quantity": None, "year": None, "month": None, "quarter": None,
+             "start_date": None, "end_date": None, "date_table": "sales.orders", "date_column": "placed_at"},
+    "comparison": None, "time_granularity": None, "sorting": None, "limit": None, "unmapped_concepts": [],
+    "ambiguities": [], "assumptions": ["Total sales means Revenue as defined in the glossary."],
+    "business_context": "", "clarification": {"needed": False, "missing_information": [], "question": None},
+    "general_message": None,
+}
+
+
+def test_the_real_models_total_sales_reply_is_understood() -> None:
+    parsed = LLMInterpretation.model_validate_json(json.dumps(REAL_TOTAL_SALES_REPLY))
+    assert parsed.sorting == [] and parsed.business_context is None
+    schema = sales_schema()
+    validated = InterpretationValidator(schema, sales_permissions(schema), [], resolver()).validate(
+        "What were total sales last month?", parsed)
+    assert not validated.issues, validated.issues
+    [metric] = validated.metrics
+    assert metric.definition_source == "schema_column" and metric.column is not None
+    assert metric.column.qualified == "sales.orders.total_amount" and metric.term_id is None
+    assert not ClarificationEngine().evaluate(parsed, validated, []).requires_clarification
+
+
+def test_strict_mode_still_refuses_an_unregistered_term() -> None:
+    parsed = LLMInterpretation.model_validate_json(json.dumps(REAL_TOTAL_SALES_REPLY))
+    schema = sales_schema()
+    validated = InterpretationValidator(schema, sales_permissions(schema), [], resolver(), infer_meanings=False).validate(
+        "What were total sales last month?", parsed)
+    assert [i.code for i in validated.issues] == ["unknown_business_term"]
+
+
+def test_only_empty_values_are_relaxed() -> None:
+    with pytest.raises(ValidationError):
+        LLMInterpretation.model_validate_json(json.dumps({**REAL_TOTAL_SALES_REPLY, "metrics": "revenue"}))
+    with pytest.raises(ValidationError):
+        LLMInterpretation.model_validate_json(json.dumps({**REAL_TOTAL_SALES_REPLY, "intent_type": None}))
+    with pytest.raises(ValidationError):  # SQL is still refused wherever it appears
+        LLMInterpretation.model_validate_json(json.dumps({**REAL_TOTAL_SALES_REPLY,
+                                                          "business_context": "SELECT * FROM sales.orders"}))
+
+
+def test_an_empty_time_object_means_no_period() -> None:
+    # "how r we doing in each region": every time field null instead of "time": null.
+    empty = {k: None for k in ("expression", "kind", "quantity", "year", "month", "quarter", "start_date", "end_date",
+                               "date_table", "date_column")}
+    parsed = LLMInterpretation.model_validate_json(json.dumps({**REAL_TOTAL_SALES_REPLY, "time": empty}))
+    assert parsed.time is None
+    # "which products made us the most profit this year": calendar_year without a year.
+    this_year = {**empty, "expression": "this year", "kind": "calendar_year"}
+    parsed = LLMInterpretation.model_validate_json(json.dumps({**REAL_TOTAL_SALES_REPLY, "time": this_year}))
+    assert parsed.time is not None and parsed.time.kind.value == "this_year"
+    # A real but broken time object is still refused.
+    with pytest.raises(ValidationError):
+        LLMInterpretation.model_validate_json(json.dumps({**REAL_TOTAL_SALES_REPLY,
+                                                          "time": {**empty, "expression": "last month"}}))

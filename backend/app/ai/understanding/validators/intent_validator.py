@@ -171,6 +171,10 @@ class InterpretationValidator:
     def _term(self, result: ValidatedInterpretation, location: tuple[str, ...], name: str) -> BusinessTerm | None:
         term = self.terms.get(name.lower())
         if term is None:
+            if self.infer_meanings:
+                # Not a registered term (for example a word from the descriptive glossary): the reference is dropped
+                # and the field is understood from its columns like any everyday word. Nothing is trusted from it.
+                return None
             result.issues.append(Issue("unknown_business_term", f"'{name}' is not a provided business term.", location))
             return None
         if term not in result.terms_used:
@@ -186,7 +190,7 @@ class InterpretationValidator:
     def _metric(self, result: ValidatedInterpretation, index: int, metric: Any) -> None:
         location = ("metrics", str(index))
         term = self._term(result, location, metric.business_term) if metric.business_term else None
-        if metric.business_term and term is None:
+        if metric.business_term and term is None and not self.infer_meanings:
             return
         ref: tuple[FieldReference, ColumnInfo] | None = None
         if metric.table and metric.column:
@@ -286,7 +290,7 @@ class InterpretationValidator:
     def _dimension(self, result: ValidatedInterpretation, index: int, dimension: Any) -> None:
         location = ("dimensions", str(index))
         term = self._term(result, location, dimension.business_term) if dimension.business_term else None
-        if dimension.business_term and term is None:
+        if dimension.business_term and term is None and not self.infer_meanings:
             return
         table_name, column_name = dimension.table, dimension.column
         if not (table_name and column_name) and term is not None:

@@ -198,7 +198,9 @@ def test_inactive_terms_are_not_used(u: Understanding) -> None:
     u.model_says(metrics=[metric("revenue", "Revenue")])
     body = u.ok(u.understand("What is our revenue?", headers))
     assert "Revenue as defined by finance" not in u.prompt(0)
-    assert body["status"] == "rejected" and body["validation"]["issues"][0]["code"] == "unknown_business_term"
+    # The inactive term is never used: with no columns named, the concept is asked back in plain words.
+    assert body["status"] == "needs_clarification" and body["intent"]["requested_metrics"] == []
+    assert body["clarification"]["reason"] == "missing_definition"
 
 
 # --- validation and correction ---------------------------------------------------------------------------------
@@ -412,7 +414,7 @@ def test_greetings_get_a_reply_without_a_model_call(u: Understanding) -> None:
     headers = u.analyst()
     body = u.ok(u.understand("hi", headers))
     assert body["status"] == "conversation" and body["intent"] is None
-    assert body["reply"].startswith("Hello!") and "customer orders" in body["reply"]
+    assert body["reply"].startswith("Hello!") and "orders" in body["reply"]
     assert "payroll" not in body["reply"].lower() and "salar" not in body["reply"].lower()
     assert u.provider.requests == []
     [event] = u.events()

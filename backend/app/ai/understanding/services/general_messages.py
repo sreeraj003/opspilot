@@ -10,15 +10,16 @@ reply, not a failure. Two routes lead here:
 
 Replies are composed by the backend. They never contain a figure: numbers only
 ever come from executed queries. The overview of available data lists only
-tables the user may query now, described in plain words, never by their
-technical names alone when a description exists.
+tables the user may query now, named in plain words ("sales reps", "order
+items"); table descriptions are often technical ("one row per order") and are
+not used.
 """
 
 import re
 from collections.abc import Sequence
 
 from app.ai.understanding.services.permission_view import PermissionView
-from app.ai.understanding.services.schema_context import SchemaContext, TableInfo
+from app.ai.understanding.services.schema_context import SchemaContext
 
 MAX_AREAS = 8
 
@@ -75,23 +76,13 @@ def _humanize(name: str) -> str:
     return " ".join(name.replace("_", " ").split()).lower()
 
 
-def _area(table: TableInfo) -> str:
-    """A plain description of one table: its business purpose or description, else its name in words."""
-    for text in (table.business_purpose, table.description):
-        if text and text.strip():
-            first = text.strip().split(". ")[0].rstrip(".")
-            if len(first) <= 90 and not _DIGIT.search(first):
-                return first[0].lower() + first[1:] if first[:1].isupper() and first[1:2].islower() else first
-    return _humanize(table.table_name)
-
-
 def available_areas(schema: SchemaContext, permissions: PermissionView) -> list[str]:
-    """Plain descriptions of the tables this user may query now (at most ``MAX_AREAS``)."""
+    """The tables this user may query now, named in plain words (at most ``MAX_AREAS``)."""
     areas: list[str] = []
     for table in schema.tables.values():
         if not permissions.table_allowed(table.qualified):
             continue
-        area = _area(table)
+        area = _humanize(table.table_name)
         if area not in areas:
             areas.append(area)
     return areas[:MAX_AREAS]
@@ -115,7 +106,7 @@ def _examples(schema: SchemaContext, permissions: PermissionView) -> list[str]:
     customers = next((n for n in names if "customer" in n or "client" in n), None)
     if customers:
         examples.append(f"Who are our top 5 {customers}?")
-    products = next((n for n in names if "product" in n or "item" in n), None)
+    products = next((n for n in names if "product" in n), None) or next((n for n in names if "item" in n), None)
     if products:
         examples.append(f"Which {products} sell the most?")
     if dated:
