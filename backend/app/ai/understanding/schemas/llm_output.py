@@ -209,6 +209,8 @@ class LLMInterpretation(_LLMModel):
     business_context: ParagraphText | None = None
     clarification: LLMClarification | None = None
     general_message: LLMGeneralMessage | None = None
+    # Follow-ups only: whether the interpretation took anything from the conversation (shown as "Follow-up").
+    uses_conversation: bool | None = None
 
     @model_validator(mode="before")
     @classmethod

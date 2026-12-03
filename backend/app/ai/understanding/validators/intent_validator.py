@@ -127,7 +127,9 @@ class InterpretationValidator:
         # Off ("strict mode"): only registered terms and columns are used; everyday concepts are not worked out.
         self.infer_meanings = infer_meanings
 
-    def validate(self, question: str, output: LLMInterpretation) -> ValidatedInterpretation:
+    def validate(self, question: str, output: LLMInterpretation,
+                 time_sources: tuple[str, ...] = ()) -> ValidatedInterpretation:
+        """``time_sources``: earlier questions of the conversation a follow-up may carry its period over from."""
         result = ValidatedInterpretation(interpretation=output)
         for index, metric in enumerate(output.metrics):
             self._metric(result, index, metric)
@@ -139,7 +141,7 @@ class InterpretationValidator:
                 result.attributes.append(AttributeRequest(column=ref[0]))
         for index, item in enumerate(output.filters):
             self._filter(result, index, item)
-        self._time(result, question, output)
+        self._time(result, question, output, time_sources)
         self._sorting(result, output)
         for concept in output.unmapped_concepts:
             if concept not in result.unmapped_concepts:
@@ -330,7 +332,8 @@ class InterpretationValidator:
 
     # --- time -----------------------------------------------------------------------------------------------
 
-    def _time(self, result: ValidatedInterpretation, question: str, output: LLMInterpretation) -> None:
+    def _time(self, result: ValidatedInterpretation, question: str, output: LLMInterpretation,
+              time_sources: tuple[str, ...] = ()) -> None:
         granularity = output.time_granularity
         if output.time is None:
             if output.comparison is not None:
@@ -341,7 +344,7 @@ class InterpretationValidator:
             return
         time = output.time
         location = ("time",)
-        if not contains_expression(time.expression, question):
+        if not any(contains_expression(time.expression, text) for text in (question, *time_sources)):
             result.issues.append(Issue("time_expression_not_in_question", "The time expression must be copied from the question.", location))
             return
         date_ref: FieldReference | None = None

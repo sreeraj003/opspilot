@@ -523,8 +523,9 @@ Rules, calculations, validation and examples: [docs/ANSWER_GENERATION.md](docs/A
 **Conversations** (sidebar, permission `ai.chat.use`) is where business users ask questions in a chat. Each question
 runs the whole pipeline (understanding, SQL generation, security validation with a new single-use approval, one
 execution, the answer and the chart recommendation) in the background; the page follows the steps live and can be
-closed at any time. Follow-ups ("and by product?", "the same for last month") use the earlier questions'
-interpretations, filtered by the user's current permissions, never earlier answers or results. Clarification
+closed at any time. Follow-ups ("and by product?", "the same for last month", "which region had the most?") use a compact summary of
+the conversation (the earlier questions' interpretations and the names the last answer ranked), filtered by the
+user's current permissions, never earlier figures or results. Clarification
 questions are answered in the chat. Each reply shows the result, the full answer, charts and export, and how it was
 produced.
 

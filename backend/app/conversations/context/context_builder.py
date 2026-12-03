@@ -3,15 +3,22 @@
 What is used, and only when still valid:
 
 * the most recent turns of **this** conversation that interpreted a question
-  (at most ``context_max_turns``, younger than ``context_max_age_minutes``);
-* for each, the user's question and the validated Module 09 intent it produced,
-  loaded from ``business_intents`` only if it belongs to the same user, the
-  same schema source and the **current** schema version;
+  (younger than ``context_max_age_minutes``): the newest ``context_max_turns``
+  with the validated Module 09 intent each produced, and up to
+  ``EARLIER_QUESTIONS`` older ones as one line each (the rolling summary);
+* each intent is loaded from ``business_intents`` only if it belongs to the
+  same user, the same schema source and the **current** schema version;
+* the names the newest answer ranked, as the user was shown them, so "the
+  second one" can be resolved (never figures);
 * a pending clarification (the question being clarified, what was asked, and
   the earlier rounds' answers).
 
-What is never used: other users' conversations, earlier answers' numbers or
-rows (a previous answer is referenced by id for the interface only), SQL,
+When to send it: a message the word patterns call a follow-up always gets it.
+Any other message gets it too while the newest turn is recent
+(``IMPLICIT_WINDOW``), marked as probably new, so the model can resolve
+follow-ups no pattern foresaw; the model reports whether it used it.
+
+What is never used: other users' conversations, earlier result tables, SQL,
 approvals, executions, system messages, credentials or prompts. Module 09
 further reduces the earlier interpretations to the fields the user may query
 now (``conversation_payload``), and every new question then goes through the
@@ -27,13 +34,35 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.understanding.schemas.conversation import ClarificationExchange, ConversationContext, PriorTurn
+from app.ai.understanding.schemas.conversation import (
+    AnswerGist,
+    ClarificationExchange,
+    ConversationContext,
+    PriorTurn,
+)
 from app.ai.understanding.schemas.intent import BusinessIntent
 from app.conversations.context.follow_up import FollowUpDecision, classify_follow_up
 from app.conversations.policies.limits import ChatLimits
 from app.conversations.repositories.chat_repository import ChatRepository
+from app.models.ai_answer import AIAnswerRecord
 from app.models.chat import ChatMessage, ChatMessageArtifact
 from app.models.sql_generation import BusinessIntentRecord
+
+
+# Older questions kept as one line each, beyond the ``context_max_turns`` sent with their interpretation.
+EARLIER_QUESTIONS = 6
+# A message with no follow-up wording still gets the conversation (marked "probably new") within this window.
+IMPLICIT_WINDOW = timedelta(minutes=60)
+
+
+@dataclass(slots=True)
+class _Turns:
+    detailed: list[PriorTurn] = field(default_factory=list)
+    earlier: list[str] = field(default_factory=list)
+    intent_ids: list[uuid.UUID] = field(default_factory=list)
+    answer_ids: list[uuid.UUID] = field(default_factory=list)
+    latest_answer_id: uuid.UUID | None = None
+    latest_at: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -57,10 +86,16 @@ class BuiltContext:
     previous_intent_ids: list[uuid.UUID] = field(default_factory=list)
     dropped: list[str] = field(default_factory=list)
 
+    @property
+    def implicit(self) -> bool:
+        """Context given to a message without follow-up wording: the model decides whether it is one."""
+        return self.context is not None and not self.context.likely_follow_up
+
     def describe(self) -> dict[str, Any]:
         """Safe metadata for the message details and the audit row (ids and reasons only)."""
         return {
             "is_follow_up": self.follow_up.is_follow_up,
+            "context_offered": self.context is not None,
             "reasons": list(self.follow_up.reasons),
             "turns_used": len(self.context.turns) if self.context else 0,
             "previous_intent_ids": [str(i) for i in self.previous_intent_ids],
@@ -100,8 +135,9 @@ class ConversationContextBuilder:
         clarification: PendingClarification | None = None, user_answer: str | None = None,
     ) -> BuiltContext:
         dropped: list[str] = []
-        turns, intent_ids, answer_ids = await self._prior_turns(
-            session_id, user_id, schema_source_id, schema_version, before_sequence, now, dropped)
+        prior = await self._prior_turns(session_id, user_id, schema_source_id, schema_version, before_sequence, now,
+                                        dropped)
+        turns = prior.detailed
         exchanges: tuple[ClarificationExchange, ...] = ()
         answered: tuple[str, ...] = ()
         if clarification is not None and user_answer is not None:
@@ -115,25 +151,49 @@ class ConversationContextBuilder:
             use_turns = tuple(turns) if (clarification.message.details or {}).get("follow_up", {}).get(
                 "is_follow_up") else ()
             context = ConversationContext(turns=use_turns, clarifications=exchanges,
-                                          max_chars=self._limits.context_max_chars, answered_keys=answered)
-            return BuiltContext(follow_up, context, answer_ids if use_turns else [], intent_ids if use_turns else [],
-                                dropped)
-        if not follow_up.is_follow_up:
+                                          max_chars=self._limits.context_max_chars, answered_keys=answered,
+                                          earlier_questions=tuple(prior.earlier) if use_turns else ())
+            return BuiltContext(follow_up, context, prior.answer_ids if use_turns else [],
+                                prior.intent_ids if use_turns else [], dropped)
+        if not turns:
             return BuiltContext(follow_up, None, [], [], dropped)
-        context = ConversationContext(turns=tuple(turns), max_chars=self._limits.context_max_chars)
-        return BuiltContext(follow_up, context, answer_ids, intent_ids, dropped)
+        implicit = not follow_up.is_follow_up
+        if implicit and (prior.latest_at is None or now - prior.latest_at > IMPLICIT_WINDOW):
+            return BuiltContext(follow_up, None, [], [], dropped)
+        context = ConversationContext(
+            turns=tuple(turns), max_chars=self._limits.context_max_chars, likely_follow_up=not implicit,
+            earlier_questions=tuple(prior.earlier), latest_answer=await self._answer_gist(prior.latest_answer_id, user_id),
+        )
+        return BuiltContext(follow_up, context, prior.answer_ids, prior.intent_ids, dropped)
+
+    async def _answer_gist(self, answer_id: uuid.UUID | None, user_id: uuid.UUID) -> AnswerGist | None:
+        """The names the newest answer ranked, if it is this user's and was answered."""
+        if answer_id is None:
+            return None
+        record = await self._session.get(AIAnswerRecord, answer_id)
+        if record is None or record.user_id != user_id or record.answer_status != "answered":
+            return None
+        content = record.answer_content or {}
+        labels: list[str] = []
+        for ranking in (content.get("rankings") or [])[:1]:
+            for item in (ranking.get("top") or [])[:5]:
+                label = str(item.get("label") or "").strip()
+                if label and label not in labels:
+                    labels.append(label[:80])
+        return AnswerGist(ranked_labels=tuple(labels)) if labels else None
 
     async def _prior_turns(
         self, session_id: uuid.UUID, user_id: uuid.UUID, schema_source_id: uuid.UUID, schema_version: int,
         before_sequence: int, now: datetime, dropped: list[str],
-    ) -> tuple[list[PriorTurn], list[uuid.UUID], list[uuid.UUID]]:
+    ) -> _Turns:
+        result = _Turns()
         if self._limits.context_max_turns <= 0:
-            return [], [], []
+            return result
         since = now - timedelta(minutes=self._limits.context_max_age_minutes)
         replies = await self._repo.recent_turns(session_id, before_sequence=before_sequence, since=since,
-                                                limit=self._limits.context_max_turns)
+                                                limit=self._limits.context_max_turns + EARLIER_QUESTIONS)
         if not replies:
-            return [], [], []
+            return result
         artifacts = await self._repo.artifacts([r.id for r in replies])
         by_message: dict[uuid.UUID, dict[str, uuid.UUID]] = {}
         for artifact in artifacts:
@@ -145,10 +205,8 @@ class ConversationContextBuilder:
                                                    BusinessIntentRecord.user_id == user_id)
             )).scalars().all()
         } if intent_ids else {}
-        turns: list[PriorTurn] = []
-        used_intents: list[uuid.UUID] = []
-        answers: list[uuid.UUID] = []
-        for reply in reversed(replies):  # oldest first
+        valid: list[tuple[ChatMessage, PriorTurn, uuid.UUID, uuid.UUID | None]] = []
+        for reply in replies:  # newest first
             refs = by_message.get(reply.id, {})
             record = records.get(refs.get("business_intent")) if refs.get("business_intent") else None
             if record is None:
@@ -163,11 +221,27 @@ class ConversationContextBuilder:
                 dropped.append("intent_invalid")
                 continue
             question = str((reply.details or {}).get("question_text") or intent.original_question)
-            turns.append(PriorTurn(question=question, intent=intent))
-            used_intents.append(record.id)
-            if "business_answer" in refs:
-                answers.append(refs["business_answer"])
-        return turns, used_intents, answers
+            valid.append((reply, PriorTurn(question=question, intent=intent), record.id, refs.get("business_answer")))
+        if not valid:
+            return result
+        detailed, older = valid[:self._limits.context_max_turns], valid[self._limits.context_max_turns:]
+        result.latest_at = _aware(detailed[0][0].created_at, now)
+        result.latest_answer_id = detailed[0][3]
+        for _, turn, intent_id, answer_id in reversed(detailed):  # oldest first
+            result.detailed.append(turn)
+            result.intent_ids.append(intent_id)
+            if answer_id is not None:
+                result.answer_ids.append(answer_id)
+        # The summary of older turns: what was asked, one line each (the interpretation's standalone wording).
+        result.earlier = [t.intent.normalized_question if t.intent else t.question for _, t, _, _ in reversed(older)]
+        return result
+
+
+def _aware(value: datetime, like: datetime) -> datetime:
+    """Compares a stored timestamp with ``now`` whether or not either carries a time zone."""
+    if (value.tzinfo is None) == (like.tzinfo is None):
+        return value
+    return value.replace(tzinfo=like.tzinfo) if value.tzinfo is None else value.replace(tzinfo=None)
 
 
 async def artifact_refs(session: AsyncSession, message_id: uuid.UUID) -> dict[str, uuid.UUID]:
