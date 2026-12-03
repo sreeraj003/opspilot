@@ -371,7 +371,8 @@ export function RoleDetailPage() {
             {role.history.length === 0 ? (
               <p className="text-sm text-fg-muted">No changes recorded.</p>
             ) : (
-              <ol className="space-y-2 text-sm">
+              // A long history scrolls inside the card instead of stretching the page.
+              <ol className="max-h-[28rem] space-y-2 overflow-y-auto pr-2 text-sm" aria-label="Role history">
                 {role.history.map((event) => (
                   <li key={event.id}>
                     <p className="text-fg">{formatEventType(event.event_type)}</p>
