@@ -97,9 +97,11 @@ export function RolePermissionsEditor({ role, canManage }: { role: RoleDetail; c
 
   const byId = useMemo(() => {
     const map = new Map<string, PermissionSummary>(known);
+    // The catalog may already be cached when the editor mounts, so `known` alone can miss it.
+    catalog.data?.items.forEach((p) => map.set(p.id, p));
     role.permissions.forEach((p) => map.set(p.id, p));
     return map;
-  }, [known, role.permissions]);
+  }, [known, catalog.data, role.permissions]);
   const added = [...selected].filter((id) => !current.has(id)).map((id) => byId.get(id)!);
   const removed = [...current].filter((id) => !selected.has(id)).map((id) => byId.get(id)!);
   const changed = added.length + removed.length > 0;
