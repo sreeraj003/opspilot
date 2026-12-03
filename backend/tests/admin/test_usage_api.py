@@ -170,8 +170,8 @@ def test_summary_range_is_bounded(admin: Admin) -> None:
 
 
 def test_usage_needs_usage_read(admin: Admin) -> None:
-    _, nobody = admin.member("audit.read")
-    _, viewer = admin.member("usage.read")
+    _, nobody = admin.member("chat")
+    _, viewer = admin.member("monitoring.view")
     for path in ("/admin/usage/summary", "/admin/usage/timeseries?metric=ai_requests", "/admin/usage/connectors",
                  "/admin/usage/health"):
         assert admin.get(path, nobody).status_code == 403, path

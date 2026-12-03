@@ -90,8 +90,7 @@ def test_conversations_are_private_to_their_owner(chat: Chat) -> None:
 
 
 def test_conversations_need_the_chat_permission(chat: Chat) -> None:
-    _, without = chat.chatter(keys=tuple(k for k in ("ai.question.understand", "ai.sql.generate", "ai.sql.validate",
-                                                     "ai.sql.execute", "ai.answer.generate")))
+    _, without = chat.chatter(keys=("data_sources.view", "monitoring.view"))
     assert chat.g.get("/chat/sessions", without).status_code == 403
     assert chat.g.post("/chat/sessions", {"schema_source_id": chat.g.schema_id}, without).status_code == 403
     assert chat.g.client.get("/api/v1/chat/sessions").status_code == 401

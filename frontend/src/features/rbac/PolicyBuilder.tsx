@@ -369,20 +369,13 @@ export function PolicyBuilder({
               </datalist>
             )}
           </fieldset>
-          <fieldset className="space-y-2">
-            <legend className="mb-1 text-sm font-medium text-fg-secondary">Results</legend>
-            <Checkbox label="Allow exporting results" checked={draft.allowExport} onChange={(allowExport) => set({ allowExport })} />
-            <Checkbox label="Allow viewing the generated SQL" checked={draft.allowSqlView} onChange={(allowSqlView) => set({ allowSqlView })} />
-          </fieldset>
         </>
       )}
 
-      {draft.effect === "allow" && !isData && (
-        <fieldset className="space-y-2">
-          <legend className="mb-1 text-sm font-medium text-fg-secondary">Results</legend>
-          <Checkbox label="Allow exporting" checked={draft.allowExport} onChange={(allowExport) => set({ allowExport })} />
-          <Checkbox label="Allow viewing the generated SQL" checked={draft.allowSqlView} onChange={(allowSqlView) => set({ allowSqlView })} />
-        </fieldset>
+      {draft.effect === "allow" && (
+        <p className="text-xs text-fg-muted">
+          Exporting results and seeing the SQL are separate permissions (Export results, View SQL). Add them to a role when needed.
+        </p>
       )}
 
       {draft.effect === "deny" && (

@@ -90,10 +90,11 @@ class Exports(Visuals):
         return sorted(p for p in self.storage.iterdir() if p.is_file()) if self.storage.exists() else []
 
     def revoke_export(self) -> None:
-        """Turn off allow_export on every data permission (viewing stays allowed) and bump the revision."""
-        self.g.api.sql("UPDATE permissions SET policy_definition = jsonb_set(policy_definition, '{allow_export}', "
-                       "'false') WHERE resource_type = 'database_data'")
-        self.g.api.sql("UPDATE authorization_state SET revision = revision + 1")
+        """Switch exporting off for every test user with a mandatory deny_export restriction on their data
+        (viewing stays allowed)."""
+        deny = self.g.create_permission(f"sales.no_export.{uuid.uuid4().hex[:8]}", {"effect": "deny", "deny_export": True})
+        for role_id in self.g.api.sql("SELECT id FROM roles WHERE key LIKE 'analyst%' AND deleted_at IS NULL"):
+            self.g.grant_role_permissions(str(role_id[0]), deny)
 
 
 @pytest.fixture

@@ -171,7 +171,7 @@ def _bump_revision(runner: Runner) -> None:
 
 
 @pytest.mark.parametrize("change", ["role_removed", "row_filter_changed", "assignment_expired", "deny_added",
-                                    "execute_permission_removed"])
+                                    "chat_permission_removed"])
 def test_permission_changes_after_approval_invalidate_it(live: tuple[Runner, CompanySqlApi], change: str) -> None:
     runner, company = live
     user_id, headers, approval_id = _approved(runner)
@@ -188,9 +188,9 @@ def test_permission_changes_after_approval_invalidate_it(live: tuple[Runner, Com
             "version": 1, "effect": "deny", "denied_columns": ["orders.total_amount"],
         })
         assert g.grant_direct(user_id, deny).status_code == 201
-    elif change == "execute_permission_removed":
+    elif change == "chat_permission_removed":
         g.api.sql("UPDATE role_permissions SET revoked_at = now() WHERE permission_id = "
-                  "(SELECT id FROM permissions WHERE key = 'ai.sql.execute')")
+                  "(SELECT id FROM permissions WHERE key = 'chat')")
     _bump_revision(runner)
     response = runner.execute(approval_id, headers)
     if response.status_code == 200:

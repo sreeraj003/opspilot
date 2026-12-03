@@ -16,6 +16,7 @@ import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import type { PermissionDefinition, StatusFilter } from "@/types/rbac";
 import { errorMessage } from "@/utils/errors";
 import { formatDate } from "@/utils/format";
+import { AccessSteps } from "@/features/rbac/AccessSteps";
 
 export const PERMISSIONS_PAGE_SIZE = 20;
 
@@ -74,12 +75,11 @@ export function PermissionsPage() {
             {permission.name}
           </Link>
           {permission.is_system && <SystemTag />}
-          <p className="font-mono text-xs text-fg-muted">{permission.key}</p>
+          {permission.description && <p className="text-xs text-fg-muted">{permission.description}</p>}
         </div>
       ),
     },
-    { id: "resource", header: "Resource", cell: (permission) => <span className="font-mono text-xs">{permission.resource_type}</span>, hideBelow: "md" },
-    { id: "action", header: "Action", cell: (permission) => <span className="font-mono text-xs">{permission.action}</span>, hideBelow: "lg" },
+    { id: "group", header: "Use case", cell: (permission) => <span className="text-xs">{permission.group || permission.resource_type}</span>, hideBelow: "md" },
     {
       id: "status",
       header: "Status",
@@ -121,8 +121,9 @@ export function PermissionsPage() {
   return (
     <div className="space-y-section">
       <PageHeader
+        eyebrow={<AccessSteps current="permissions" />}
         title="Permissions"
-        description="Each permission states what may be done, and on which data. Assign them to roles."
+        description="Start here. Built-in permissions say what people can do (Chat, View SQL, Export results and more). Data permissions say which data they can ask about. Add both to a role, then give the role to users."
         actions={
           canManage && (
             <ButtonLink to="/admin/permissions/new" variant="primary">
@@ -144,7 +145,7 @@ export function PermissionsPage() {
           }}
         />
         <Select
-          aria-label="Filter by resource"
+          aria-label="Filter by type"
           value={resourceType}
           onChange={(event) => {
             setResourceType(event.target.value);
@@ -152,9 +153,9 @@ export function PermissionsPage() {
           }}
           className="sm:w-52"
         >
-          <option value="">All resources</option>
-          <option value="database_data">Database data</option>
-          <option value="system">System administration</option>
+          <option value="">All permissions</option>
+          <option value="system">Built-in (what people can do)</option>
+          <option value="database_data">Data access (which data)</option>
         </Select>
         <Select
           aria-label="Filter by status"

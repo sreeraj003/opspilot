@@ -176,7 +176,7 @@ def test_multiple_roles_aggregate(rbac: Rbac) -> None:
     kerala = rbac.create_permission("sales.kerala.view", _kerala())
     reports = rbac.create_permission("executive_reports.view", {"allow_export": True}, resource_type="executive_reports")
     rbac.assign_role(user_id, rbac.role_with("south_a", karnataka))
-    rbac.assign_role(user_id, rbac.role_with("south_b", kerala, reports))
+    rbac.assign_role(user_id, rbac.role_with("south_b", kerala, reports, rbac.system_permission_id("results.export")))
 
     decision = rbac.authorize(user_id, tables=("sales",), columns=("amount",), **DATA)
     assert decision.allowed
@@ -393,7 +393,8 @@ def test_administrator_only_permissions_cannot_be_delegated(rbac: Rbac) -> None:
     assert rbac.get("/users", headers).status_code == 200
     assert rbac.post("/users", {"email": "x@example.com", "full_name": "X", "password": "a" * 20}, headers).status_code == 403
     me = rbac.ok(rbac.get("/auth/me", headers))
-    assert me["permissions"] == ["users:read"]
+    assert "users:read" in me["permissions"] and "users:manage" not in me["permissions"]
+    assert not {"access:assign", "roles:manage", "permissions:manage"} & set(me["permissions"])
 
 
 def test_administrator_role_grants_administration(rbac: Rbac) -> None:

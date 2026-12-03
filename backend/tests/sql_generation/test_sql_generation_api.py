@@ -334,9 +334,8 @@ def test_permissions_are_checked_again_at_generation_time(g: SQLGeneration) -> N
 
 
 def test_generation_requires_its_permission(g: SQLGeneration) -> None:
-    headers = g.analyst("ai.question.understand")
-    intent_id = g.intent(headers)
-    assert g.generate(intent_id, headers).status_code == 403
+    intent_id = g.intent(g.analyst("chat"))
+    assert g.generate(intent_id, g.analyst("monitoring.view")).status_code == 403  # needs Chat
     g.api.clear_cookies()
     assert g.api.client.post("/api/v1/ai/sql/generate",
                              json={"intent_id": intent_id, "schema_source_id": g.schema_id}).status_code == 401

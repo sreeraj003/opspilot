@@ -21,6 +21,7 @@ import { useCreateRole, useDeleteRole, useRoleList, useSetRoleActive } from "@/f
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import type { Role, StatusFilter } from "@/types/rbac";
 import { errorMessage } from "@/utils/errors";
+import { AccessSteps } from "@/features/rbac/AccessSteps";
 
 export const ROLES_PAGE_SIZE = 20;
 
@@ -180,8 +181,9 @@ export function RolesPage() {
   return (
     <div className="space-y-section">
       <PageHeader
+        eyebrow={<AccessSteps current="roles" />}
         title="Roles"
-        description="Roles group permissions. A user's access is the sum of their roles and direct permissions."
+        description="A role bundles permissions, for example Analyst = Chat + View SQL + Sales data. A user's access is the sum of their roles."
         actions={
           canManage && (
             <Button onClick={() => setCreating(true)}>

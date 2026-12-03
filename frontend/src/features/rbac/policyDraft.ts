@@ -389,7 +389,5 @@ export function summarizePolicy(resourceType: string, policy: Record<string, unk
   } else {
     lines.push(`Allows this action on ${resourceType}.`);
   }
-  lines.push(policy.allow_export === true ? "Exporting results is allowed." : "Exporting results is not allowed.");
-  lines.push(policy.allow_sql_view === true ? "Viewing the generated SQL is allowed." : "Viewing the generated SQL is not allowed.");
   return lines;
 }

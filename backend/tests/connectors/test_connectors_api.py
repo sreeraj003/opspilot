@@ -490,7 +490,7 @@ def test_permissions_are_enforced_per_operation(connectors: Connectors) -> None:
     created = connectors.create(schema["id"])
     cid = created["id"]
     nobody = connectors.user_with(name="nobody")
-    reader = connectors.user_with("connector.read", name="reader")
+    reader = connectors.user_with("data_sources.view", name="reader")
 
     assert connectors.get("/connectors", headers=nobody).status_code == 403
     assert connectors.get(f"/connectors/{cid}", headers=nobody).status_code == 403
@@ -505,17 +505,16 @@ def test_permissions_are_enforced_per_operation(connectors: Connectors) -> None:
     assert connectors.delete(f"/connectors/{cid}", headers=reader).status_code == 403
     assert len(connectors.company.requests) == 0
 
-    for key, call in [
-        ("connector.create", lambda h: connectors.post("/connectors", connectors.body(schema["id"], name="Y", endpoint_path="/y"), headers=h)),
-        ("connector.update", lambda h: connectors.patch(f"/connectors/{cid}", {"description": "z"}, headers=h)),
-        ("connector.activate", lambda h: connectors.patch(f"/connectors/{cid}/status", {"is_active": True}, headers=h)),
-        ("connector.test", lambda h: connectors.post(f"/connectors/{cid}/test", headers=h)),
-        ("connector.delete", lambda h: connectors.delete(f"/connectors/{cid}", headers=h)),
+    manager = connectors.user_with("data_sources.manage", name="manager")
+    assert connectors.get("/connectors", headers=manager).status_code == 200
+    for call in [
+        lambda h: connectors.post("/connectors", connectors.body(schema["id"], name="Y", endpoint_path="/y"), headers=h),
+        lambda h: connectors.patch(f"/connectors/{cid}", {"description": "z"}, headers=h),
+        lambda h: connectors.patch(f"/connectors/{cid}/status", {"is_active": True}, headers=h),
+        lambda h: connectors.post(f"/connectors/{cid}/test", headers=h),
+        lambda h: connectors.delete(f"/connectors/{cid}", headers=h),
     ]:
-        holder = connectors.user_with(key, name=key.replace(".", "_"))
-        assert call(holder).status_code in (200, 201, 204), key
-        # Holding one connector permission grants no other.
-        assert connectors.get("/connectors", headers=holder).status_code == 403
+        assert call(manager).status_code in (200, 201, 204)
 
 
 def test_no_public_endpoint_accepts_sql(connectors: Connectors) -> None:

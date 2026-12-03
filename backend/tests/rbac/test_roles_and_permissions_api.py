@@ -1,5 +1,7 @@
 """Roles and permission definitions through the HTTP API (real database)."""
 
+import uuid
+
 import pytest
 
 from app.core.authorization import SYSTEM_PERMISSIONS
@@ -207,3 +209,31 @@ def test_permission_expiry_must_be_in_the_future_and_timezone_aware(rbac: Rbac) 
     assert rbac.post("/permissions", {**body, "expires_at": "2020-01-01T00:00:00Z"}).status_code == 422
     assert rbac.post("/permissions", {**body, "expires_at": "2099-01-01T00:00:00"}).status_code == 422
     assert rbac.post("/permissions", {**body, "expires_at": "2099-01-01T00:00:00Z"}).status_code == 201
+
+
+def test_permissions_are_grouped_by_use_case(rbac: Rbac) -> None:
+    page = rbac.ok(rbac.get("/permissions?resource_type=system&limit=100"))["items"]
+    groups = {p["key"]: (p["group"], p["administrator_only"]) for p in page}
+    assert groups["chat"] == ("Use OpsPilot", False)
+    assert groups["sql.view"] == ("Use OpsPilot", False)
+    assert groups["data_sources.manage"] == ("Data sources", False)
+    assert groups["administration.manage"] == ("Administration", True)
+    data = rbac.ok(rbac.get(f"/permissions/{rbac.create_permission('sales.view')}"))
+    assert data["group"] == "Data access" and data["administrator_only"] is False
+    role = rbac.ok(rbac.get(f"/roles/{rbac.role_with('analyst', rbac.system_permission_id('chat'))}"))
+    assert [(p["key"], p["group"]) for p in role["permissions"]] == [("chat", "Use OpsPilot")]
+
+
+def test_a_data_permission_keeps_its_data_source_and_it_can_be_changed(rbac: Rbac) -> None:
+    first, second = uuid.uuid4(), uuid.uuid4()
+    for source_id, name in ((first, "Sales DB"), (second, "Sales replica")):
+        rbac.api.sql("INSERT INTO schema_sources (id, name, database_type, dialect) VALUES (:id, :n, 'postgresql', "
+                     "'postgres')", id=source_id, n=name)
+    permission = rbac.create_permission("sales.view", schema_source_id=str(first))
+    assert rbac.ok(rbac.get(f"/permissions/{permission}"))["schema_source_id"] == str(first)
+    rbac.ok(rbac.patch(f"/permissions/{permission}", {"schema_source_id": str(second)}))
+    assert rbac.ok(rbac.get(f"/permissions/{permission}"))["schema_source_id"] == str(second)
+    missing = rbac.patch(f"/permissions/{permission}", {"schema_source_id": str(uuid.uuid4())})
+    assert missing.status_code == 422
+    rbac.ok(rbac.patch(f"/permissions/{permission}", {"schema_source_id": None}))
+    assert rbac.ok(rbac.get(f"/permissions/{permission}"))["schema_source_id"] is None

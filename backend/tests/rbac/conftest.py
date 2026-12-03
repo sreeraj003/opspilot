@@ -13,6 +13,7 @@ import pytest
 from httpx import Response
 
 from app.authorization.engine import AuthorizationDecision, AuthorizationEngine, AuthorizationRequest
+from app.core.authorization import LEGACY_PERMISSION_KEYS
 from app.repositories.user_repository import UserRepository
 from tests.auth.conftest import ADMIN_EMAIL, Api, api, api_factory  # noqa: F401  (fixtures)
 
@@ -87,7 +88,18 @@ class Rbac:
         }
         return self.ok(self.post("/permissions", body), 201)["id"]
 
+    @staticmethod
+    def with_capabilities(keys: tuple[str, ...], policy: dict[str, Any] | None) -> tuple[str, ...]:
+        """Seeing SQL used to be a flag on the data permission (``allow_sql_view``); it is now the separate
+        View SQL permission. Test users whose data policy sets the flag also get the permission."""
+        if policy and policy.get("allow_sql_view") and "sql.view" not in keys:
+            return (*keys, "sql.view")
+        return keys
+
     def system_permission_id(self, key: str) -> str:
+        """Id of a simple system permission. Old fine-grained keys (``ai.sql.execute``) resolve to the
+        simple permission that grants them (``chat``)."""
+        key = LEGACY_PERMISSION_KEYS.get(key, key)
         page = self.ok(self.get(f"/permissions?search={key}&resource_type=system"))
         return next(p["id"] for p in page["items"] if p["key"] == key)
 

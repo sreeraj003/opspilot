@@ -321,8 +321,8 @@ def test_system_permissions_gate_the_endpoints(u: Understanding) -> None:
     _, nobody = u.user()
     assert u.understand("What is our revenue?", nobody).status_code == 403
     assert u.get("/ai/understand/options", nobody).status_code == 403
-    understand_only = u.analyst()
-    assert u.understand("What is our revenue?", understand_only, path="/ai/understand/preview").status_code == 403
+    understand_only = u.analyst()  # Chat: asking and the interpretation preview come together now
+    assert u.understand("What is our revenue?", u.analyst("monitoring.view"), path="/ai/understand/preview").status_code == 403
     assert u.client.post("/api/v1/ai/understand", json={"question": "x y z", "schema_source_id": u.schema_id}).status_code == 401
 
     options = u.ok(u.get("/ai/understand/options", understand_only))

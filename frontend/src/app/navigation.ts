@@ -60,9 +60,9 @@ export const navigation: NavSection[] = [
     id: "administration",
     label: "Administration",
     items: [
-      { id: "users", label: "Users", to: "/admin/users", icon: Users, permission: "users:read" },
-      { id: "roles", label: "Roles", to: "/admin/roles", icon: ShieldCheck, permission: "roles:read" },
       { id: "permissions", label: "Permissions", to: "/admin/permissions", icon: KeyRound, permission: "permissions:read" },
+      { id: "roles", label: "Roles", to: "/admin/roles", icon: ShieldCheck, permission: "roles:read" },
+      { id: "users", label: "Users", to: "/admin/users", icon: Users, permission: "users:read" },
       { id: "schemas", label: "Schemas", to: "/admin/schemas", icon: Database, permission: "schema.read" },
       { id: "connectors", label: "Connectors", to: "/admin/connectors", icon: Cable, permission: "connector.read" },
       {

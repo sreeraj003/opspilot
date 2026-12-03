@@ -113,7 +113,7 @@ describe("policy builder model", () => {
     const lines = summarizePolicy(DATA, buildPolicy(DATA, salesDraft({ filters: [{ ...newCondition("region"), value: "Karnataka" }] })));
     expect(lines).toContain("Allows the tables sales.");
     expect(lines).toContain("Only rows where region equals Karnataka.");
-    expect(lines).toContain("Exporting results is not allowed.");
+    expect(lines.some((line) => /export/i.test(line))).toBe(false); // exporting is its own permission now
     expect(summarizePolicy(DATA, { effect: "deny", deny_all: true })[0]).toMatch(/entirely/);
   });
 });

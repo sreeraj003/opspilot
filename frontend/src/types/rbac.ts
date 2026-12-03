@@ -50,6 +50,12 @@ export interface PermissionDefinition extends PermissionSummary {
   description: string | null;
   policy_definition: Record<string, unknown>;
   expires_at: string | null;
+  /** Data permissions: the imported schema (data source) its tables come from. */
+  schema_source_id?: string | null;
+  /** Use case the permission belongs to, such as "Use OpsPilot" or "Data access". */
+  group?: string;
+  /** Granted only through the built-in Administrator role. */
+  administrator_only?: boolean;
   role_count: number;
   user_count: number;
   created_at: string;
@@ -64,6 +70,7 @@ export interface PermissionDetail extends PermissionDefinition {
 export interface RolePermission extends PermissionSummary {
   description: string | null;
   assigned_at: string;
+  group?: string;
 }
 
 export interface RoleUser {
@@ -105,6 +112,7 @@ export interface PermissionInput {
   policy_definition: Record<string, unknown>;
   is_active?: boolean;
   expires_at?: string | null;
+  schema_source_id?: string | null;
 }
 
 export type PermissionUpdateInput = Partial<Omit<PermissionInput, "key">>;

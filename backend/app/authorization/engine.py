@@ -56,6 +56,7 @@ from app.core.authorization import (
     SYSTEM_RESOURCE_TYPE,
     Permission,
     is_live,
+    system_codes,
 )
 from app.models.rbac import AssignmentType
 from app.models.user import User
@@ -160,12 +161,12 @@ def effective_from(access: ResolvedAccess, user: User, now: datetime) -> Effecti
         system = set(Permission)  # break-glass: the installation administrator can never be locked out
     else:
         for grant in allows:
-            if grant.resource_type != SYSTEM_RESOURCE_TYPE or grant.key not in Permission._value2member_map_:
+            if grant.resource_type != SYSTEM_RESOURCE_TYPE:
                 continue
             via_admin_role = grant.source == "role" and grant.role_key == ADMINISTRATOR_ROLE_KEY
             if grant.key in ADMINISTRATOR_ONLY_PERMISSIONS and not via_admin_role:
                 continue  # defence in depth: never honoured outside the administrator role
-            system.add(Permission(grant.key))
+            system.update(system_codes(grant.key))  # a simple permission grants its fine-grained codes
     return EffectiveAccess(
         user_id=user.id,
         revision=access.revision,
@@ -286,8 +287,15 @@ class _DataView:
     deny_keys: set[str] = field(default_factory=set)
 
 
-def _data_view(allows: Sequence[Grant], denies: Sequence[Grant]) -> tuple[_DataView, str | None]:
-    """Scopes per table after mandatory restrictions; second item is a deny-all reason."""
+def _data_view(
+    allows: Sequence[Grant], denies: Sequence[Grant], *, can_export: bool, can_view_sql: bool
+) -> tuple[_DataView, str | None]:
+    """Scopes per table after mandatory restrictions; second item is a deny-all reason.
+
+    Export and SQL viewing come from the user's "Export results" and "View SQL" permissions
+    (``can_export`` / ``can_view_sql``), not from flags on data permissions. Deny policies can
+    still switch them off.
+    """
     view = _DataView()
     for grant in denies:
         policy = grant.policy
@@ -319,8 +327,8 @@ def _data_view(allows: Sequence[Grant], denies: Sequence[Grant]) -> tuple[_DataV
                     columns=columns - {"*"},
                     filters=[f for f in policy.get("row_filters", []) if node_table(f) == table],
                     operations=set(policy.get("allowed_operations", [])),
-                    allow_export=bool(policy.get("allow_export")),
-                    allow_sql_view=bool(policy.get("allow_sql_view")),
+                    allow_export=can_export,
+                    allow_sql_view=can_view_sql,
                     key=grant.key,
                 )
             )
@@ -389,6 +397,8 @@ def evaluate(effective: EffectiveAccess, request: AuthorizationRequest) -> Autho
 
     allows = [g for g in effective.allows if g.resource_type == request.resource_type and g.action == request.action]
     denies = [g for g in effective.denies if g.resource_type == request.resource_type and g.action == request.action]
+    can_export = Permission.AI_SQL_RESULT_EXPORT in effective.system_permissions
+    can_view_sql = Permission.AI_SQL_VIEW in effective.system_permissions
     if not allows:
         return _deny(request, effective, "No applicable permission was found.", now)
 
@@ -398,12 +408,12 @@ def evaluate(effective: EffectiveAccess, request: AuthorizationRequest) -> Autho
                 return _deny(request, effective, f"Access is explicitly denied by permission '{grant.key}'.", now)
         deny_export = any(g.policy.get("deny_export") for g in denies)
         deny_sql = any(g.policy.get("deny_sql_view") for g in denies)
-        allow_export = any(g.policy.get("allow_export") for g in allows) and not deny_export
-        allow_sql = any(g.policy.get("allow_sql_view") for g in allows) and not deny_sql
+        allow_export = can_export and not deny_export
+        allow_sql = can_view_sql and not deny_sql
         if request.export and not allow_export:
-            return _deny(request, effective, "Export is not permitted.", now)
+            return _deny(request, effective, "Export needs the Export results permission.", now)
         if request.sql_view and not allow_sql:
-            return _deny(request, effective, "Viewing SQL is not permitted.", now)
+            return _deny(request, effective, "Viewing SQL needs the View SQL permission.", now)
         return AuthorizationDecision(
             allowed=True,
             decision_reason=_granted_reason(allows),
@@ -417,7 +427,7 @@ def evaluate(effective: EffectiveAccess, request: AuthorizationRequest) -> Autho
             matched_permissions=tuple(sorted({g.key for g in allows})),
         )
 
-    view, deny_all = _data_view(allows, denies)
+    view, deny_all = _data_view(allows, denies, can_export=can_export, can_view_sql=can_view_sql)
     if deny_all:
         return _deny(request, effective, deny_all, now)
     if not view.scopes:
@@ -484,9 +494,9 @@ def _why_not(table: str, scopes: Sequence[_Scope], wanted: set[str], request: Au
     if request.operation and not any(request.operation in s.operations for s in scopes):
         return f"The '{request.operation}' operation is not permitted on '{table}'."
     if request.export:
-        return "Export is not permitted."
+        return "Export needs the Export results permission."
     if request.sql_view:
-        return "Viewing SQL is not permitted."
+        return "Viewing SQL needs the View SQL permission."
     return f"No permission covers this request on '{table}'."
 
 

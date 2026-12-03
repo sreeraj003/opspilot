@@ -126,8 +126,9 @@ def test_permission_change_before_execution_is_rejected(runner: Runner) -> None:
 
 
 def test_execute_needs_the_execute_permission(runner: Runner) -> None:
-    _, headers, approval_id = runner.approve(keys=("ai.sql.generate", "ai.sql.validate"))
-    assert runner.execute(approval_id, headers).status_code == 403
+    _, _, approval_id = runner.approve()
+    _, outsider = runner.g.user("outsider")  # running queries comes with the Chat permission
+    assert runner.execute(approval_id, outsider).status_code == 403
     assert runner.sql_requests() == []
 
 
@@ -380,17 +381,12 @@ def test_sql_text_follows_sql_view_permission(runner: Runner) -> None:
     assert "sql" not in page["items"][0]
 
 
-def test_export_needs_both_permissions(runner: Runner) -> None:
-    _, headers, approval_id = runner.approve(policy={**VIEW_SQL_POLICY, "allow_export": False}, )
+def test_export_needs_the_export_permission(runner: Runner) -> None:
+    _, headers, approval_id = runner.approve(policy={**VIEW_SQL_POLICY, "allow_export": True})
     execution_id = runner.run(approval_id, headers)["execution_id"]
-    assert runner.export(execution_id, headers).status_code == 403  # no ai.sql.result.export
-    _, headers2, approval2 = runner.approve(policy={**VIEW_SQL_POLICY, "allow_export": False}, )
-    user = runner.member("ai.sql.result.export", policy={**VIEW_SQL_POLICY, "allow_export": False})
-    _, headers3, approval3 = runner.approve(user=user)
-    execution3 = runner.run(approval3, headers3)["execution_id"]
-    denied = runner.export(execution3, headers3)
-    assert denied.status_code == 403 and denied.json()["error"]["code"] == "SQL_RESULT_EXPORT_DENIED"
-    user4 = runner.member("ai.sql.result.export", policy={**VIEW_SQL_POLICY, "allow_export": True})
+    assert runner.export(execution_id, headers).status_code == 403  # no Export results permission
+    # The Export results permission decides; the old allow_export flag on data permissions no longer matters.
+    user4 = runner.member("results.export", policy={**VIEW_SQL_POLICY, "allow_export": False})
     _, headers4, approval4 = runner.approve(user=user4)
     runner.reply(envelope([{"region": "=HYPERLINK(1)", "revenue": -5}]))
     execution4 = runner.run(approval4, headers4)

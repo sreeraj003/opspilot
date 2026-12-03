@@ -219,10 +219,8 @@ def test_unauthorized_execution_access(answers: Answers) -> None:
     response = answers.generate(execution_id, other)
     assert response.status_code == 404  # another user's execution is not revealed
     assert answers.answer_events("answer_rejected")[0].error_category == "execution_not_found"
-    _, no_permission = answers.answerer(keys=("ai.sql.generate", "ai.sql.validate", "ai.sql.execute"))
-    assert answers.generate(execution_id, no_permission).status_code == 403
-    _, no_execute = answers.answerer(keys=("ai.answer.generate",))
-    assert answers.generate(execution_id, no_execute).status_code == 403
+    _, no_chat = answers.answerer(keys=("data_sources.view",))  # answers come with the Chat permission
+    assert answers.generate(execution_id, no_chat).status_code == 403
 
 
 def test_unauthorized_answer_access(answers: Answers) -> None:

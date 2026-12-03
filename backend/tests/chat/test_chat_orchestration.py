@@ -1,7 +1,6 @@
 """The conversational pipeline end to end: Modules 09 -> 10 -> 11 -> 12 -> 13 -> 15 behind one message (Module 14)."""
 
 import json
-import uuid
 from typing import Any
 
 import httpx
@@ -79,19 +78,6 @@ def test_the_audit_holds_no_question_text_answers_or_rows(chat: Chat) -> None:
     assert "sk_live_secret_value_999" not in audit
     records = chat.g.ok(chat.g.get("/admin/audit/records?source=conversations&limit=50"))
     assert {r["action"] for r in records["items"]} >= {"session_created", "message_received", "message_completed"}
-
-
-def test_without_answer_permission_the_result_is_reported_without_an_answer(chat: Chat) -> None:
-    _, headers = chat.chatter(keys=("ai.chat.use", "ai.question.understand", "ai.sql.generate", "ai.sql.validate",
-                                    "ai.sql.execute"))
-    session = chat.create(headers)
-    chat.happy_path()
-    reply = chat.ask(session["id"], QUESTION, headers)
-    assert reply["status"] == "completed" and reply["message_type"] == "execution_status", reply
-    assert reply["answer_id"] is None and reply["execution_id"]
-    assert "3 records" in reply["content"]
-    artifacts = chat.artifacts(reply["id"], headers)
-    assert "business_answer" not in artifacts and "chart_data" not in artifacts
 
 
 # --- clarification ------------------------------------------------------------------------------------------
@@ -263,16 +249,6 @@ def test_inactive_data_source_stops_the_turn(chat: Chat) -> None:
     assert chat.sql_requests() == []
 
 
-def test_permissions_are_checked_again_at_every_stage(chat: Chat) -> None:
-    _, headers = chat.chatter(keys=("ai.chat.use", "ai.question.understand", "ai.sql.generate", "ai.sql.validate"))
-    session = chat.create(headers)
-    chat.happy_path()
-    reply = chat.ask(session["id"], QUESTION, headers)
-    assert reply["status"] == "failed" and reply["failure_category"] == "permission_denied", reply
-    assert "run approved queries" in reply["content"] or "permission" in reply["content"]
-    assert chat.sql_requests() == []
-
-
 # --- answer failure and regeneration --------------------------------------------------------------------------
 
 
@@ -367,20 +343,15 @@ def test_sql_is_shown_only_with_sql_view_permission(chat: Chat) -> None:
     assert "SELECT" not in json.dumps(chat.artifacts(reply["id"], headers))
 
 
-def test_artifacts_need_the_module_permission_now(chat: Chat) -> None:
-    user_id, headers = chat.chatter()
+def test_artifacts_need_the_chat_permission_now(chat: Chat) -> None:
+    _, headers = chat.chatter()
     session = chat.create(headers)
     chat.happy_path()
     reply = chat.ask(session["id"], QUESTION, headers)
-    chat.g.api.sql("DELETE FROM role_permissions WHERE permission_id = (SELECT id FROM permissions WHERE key = "
-                   "'ai.sql.generate')")
+    assert chat.artifacts(reply["id"], headers)["query_execution"]["available"] is True
+    chat.g.api.sql("DELETE FROM role_permissions WHERE permission_id = (SELECT id FROM permissions WHERE key = 'chat')")
     chat.g.api.sql("UPDATE authorization_state SET revision = revision + 1")
-    artifacts = chat.artifacts(reply["id"], headers)
-    assert artifacts["sql_generation"]["available"] is False
-    assert artifacts["sql_generation"]["unavailable_reason"] == "not_permitted"
-    assert artifacts["sql_generation"]["view"] is None
-    assert artifacts["query_execution"]["available"] is True
-    assert uuid.UUID(artifacts["query_execution"]["reference_id"])
+    assert chat.g.get(f"/chat/messages/{reply['id']}/artifacts", headers).status_code == 403
 
 
 # --- everyday language ------------------------------------------------------------------------------------------
