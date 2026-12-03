@@ -366,9 +366,12 @@ class ConversationOrchestrator:
         answered = [k for k in (turn.pending.answered_keys if turn.pending else []) if _CLARIFICATION_KEY.match(k)][:10]
         request = UnderstandRequest(question=turn.question, schema_source_id=schema_source_id,
                                     answered_clarifications=answered)
+        conversation = turn.context.context if turn.context else None
         try:
-            response = await self._services.understanding.understand(
-                turn.user, request, conversation=turn.context.context if turn.context else None)
+            if getattr(self._services.settings, "chat_direct_questions", False):
+                response = await self._services.understanding.direct(turn.user, request, conversation=conversation)
+            else:
+                response = await self._services.understanding.understand(turn.user, request, conversation=conversation)
         except ProviderError as exc:
             raise _provider_stop(exc) from exc
         except NotFoundError as exc:

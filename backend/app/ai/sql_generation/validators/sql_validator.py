@@ -571,6 +571,8 @@ class PreliminarySQLValidator:
         root = statement.unnest() if isinstance(statement, exp.Subquery) else statement
         if isinstance(root, exp.Select) and not root.args.get("group") and _single_aggregate_row(root):
             return
+        if isinstance(root, exp.Select) and _scalar_subqueries_only(root):
+            return  # one row of headline figures: SELECT (SELECT SUM(...) FROM ...) AS a, (SELECT COUNT(...) ...) AS b
         limit = root.args.get("limit")
         count: exp.Expression | None = None
         if isinstance(limit, exp.Limit):
@@ -747,3 +749,17 @@ def _alias_for(column: exp.Column, db: str, table: str) -> exp.Identifier | None
             return None  # the same table twice: the model must choose the alias
         select = select.find_ancestor(exp.Select)
     return None
+
+
+def _scalar_subqueries_only(select: exp.Select) -> bool:
+    """A SELECT without FROM whose every column is a subquery returning one aggregate value: exactly one row."""
+    if select.args.get("from_") or select.args.get("from") or select.args.get("joins") or not select.expressions:
+        return False
+    for projection in select.expressions:
+        inner = projection.unalias()
+        if not isinstance(inner, exp.Subquery):
+            return False
+        body = inner.unnest()
+        if not (isinstance(body, exp.Select) and not body.args.get("group") and _single_aggregate_row(body)):
+            return False
+    return True

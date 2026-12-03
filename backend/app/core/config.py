@@ -342,6 +342,9 @@ class Settings(BaseSettings):
     chat_max_message_chars: int = Field(default=1000, ge=10, le=1000)
     # Chat messages each user may send per minute (each one can run the whole query pipeline).
     chat_rate_limit_per_user: int = Field(default=10, ge=1, le=1000)
+    # Direct questions: the question, the conversation and the permitted schema go straight to SQL generation
+    # (no separate understanding model call or business-term matching). Security validation is unchanged.
+    chat_direct_questions: bool = True
     # Earlier user turns given to the model as conversation context for a follow-up question.
     chat_context_max_turns: int = Field(default=3, ge=0, le=10)
     # Characters of conversation context (earlier questions and interpretations) at most.

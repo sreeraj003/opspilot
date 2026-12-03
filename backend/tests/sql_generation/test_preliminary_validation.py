@@ -549,3 +549,13 @@ def test_chat_explains_rejections_in_plain_words() -> None:
     assert plain_reason(None) == DEFAULT_REASON
     for category in ("permission_denied", "result_limit", "complexity_limit", "schema_reference"):
         assert "alias" not in plain_reason(category) and "SQL" not in plain_reason(category)
+
+
+def test_one_row_of_scalar_subqueries_needs_no_row_limit() -> None:
+    sql = ('SELECT (SELECT SUM(o.total_amount) FROM sales.orders AS o) AS "total sales", '
+           '(SELECT COUNT(o.id) FROM sales.orders AS o) AS "orders"')
+    result = PreliminarySQLValidator(context()).validate(sql)
+    assert "unbounded_result" not in [i.code for i in result.issues]
+
+    detail = 'SELECT (SELECT o.status FROM sales.orders AS o LIMIT 1) AS "status"'
+    assert "unbounded_result" in [i.code for i in PreliminarySQLValidator(context()).validate(detail).issues]

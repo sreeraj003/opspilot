@@ -59,6 +59,9 @@ class IntentType(StrEnum):
     FILTERING = "filtering"
     DISTRIBUTION = "distribution"
     DETAIL_LOOKUP = "detail_lookup"
+    # Chat's direct flow: the question goes to SQL generation as asked, with the permitted schema; the SQL model
+    # decides what to query. Never offered to the understanding model.
+    OPEN_QUESTION = "open_question"
     UNKNOWN = "unknown"
 
 
@@ -341,6 +344,8 @@ class BusinessIntent(BaseModel):
 
     # Interpretation
     business_context: str | None = None
+    # Direct flow only: the earlier turns of the conversation, already limited to what the user may query now.
+    conversation: dict[str, Any] | None = None
     assumptions: list[str] = Field(default_factory=list)
     ambiguities: list[str] = Field(default_factory=list)
     clarification_question: str | None = None

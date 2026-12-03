@@ -66,7 +66,7 @@ from app.ai.sql_generation.schemas.result import (
     ValidationIssueView,
 )
 from app.ai.sql_generation.validators.sql_validator import PreliminaryResult, PreliminarySQLValidator, SQLIssue
-from app.ai.understanding.schemas.intent import AggregationType, BusinessIntent
+from app.ai.understanding.schemas.intent import AggregationType, BusinessIntent, IntentType
 from app.ai.understanding.services.permission_view import PermissionView, authorize_references
 from app.ai.understanding.services.schema_context import SchemaContext
 from app.ai.understanding.services.terminology_service import TerminologyService
@@ -488,6 +488,8 @@ class SQLGenerationService:
             raise IntentInvalidError("The question was not understood well enough to generate SQL.")
         if intent.permission_context.status != "allowed":
             raise IntentInvalidError("The question was not permitted when it was interpreted.")
+        if intent.intent_type == IntentType.OPEN_QUESTION:
+            return  # chat's direct flow: the SQL model decides what to select from the permitted tables
         if not (intent.requested_metrics or intent.requested_dimensions or intent.requested_attributes):
             raise IntentInvalidError("The interpreted question names no measure, grouping or attribute to select.")
 
