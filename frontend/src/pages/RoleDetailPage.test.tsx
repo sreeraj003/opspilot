@@ -74,7 +74,7 @@ describe("RoleDetailPage", () => {
     });
     renderRoute(`/admin/roles/${ROLE_ID}`, fetchImpl, admin);
 
-    expect(await screen.findByText("The permissions of system roles are fixed.")).toBeInTheDocument();
+    expect(await screen.findByText(/cannot be edited/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit permissions" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Name")).toBeDisabled();

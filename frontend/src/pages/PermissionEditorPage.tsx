@@ -10,9 +10,8 @@ import { PageHeader } from "@/components/ui/Layout";
 import { Spinner } from "@/components/ui/Spinner";
 import { usePermissions } from "@/features/permissions/permissionsContext";
 import { PolicyBuilder } from "@/features/rbac/PolicyBuilder";
-import { ActiveBadge, Card, Checkbox, SystemTag } from "@/features/rbac/components";
+import { ActiveBadge, Card, HistoryList, Checkbox, SystemTag } from "@/features/rbac/components";
 import { INPUT_CLASSES, SELECT_CLASSES } from "@/features/rbac/fieldClasses";
-import { formatEventType } from "@/utils/format";
 import { KEY_PATTERN, slugify } from "@/features/rbac/keys";
 import { clearTables, schemaCovers, selectAllTables } from "@/features/rbac/schemaPicker";
 import { schemaKeys, useSchemaList, useSchemaOutline } from "@/features/schemas/hooks";
@@ -33,7 +32,6 @@ import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { ApiError } from "@/services/apiClient";
 import type { PermissionDetail } from "@/types/rbac";
 import { errorMessage } from "@/utils/errors";
-import { formatDateTime } from "@/utils/format";
 
 const RESOURCE_PATTERN = /^[a-z][a-z0-9_]*$/;
 const OTHER_RESOURCES = [
@@ -535,18 +533,7 @@ export function PermissionEditorPage() {
             <p className="mt-3 text-xs text-fg-muted">Granted directly to {permission.user_count === 1 ? "1 user" : `${permission.user_count} users`}.</p>
           </Card>
           <Card title="History">
-            {permission.history.length === 0 ? (
-              <p className="text-sm text-fg-muted">No changes recorded.</p>
-            ) : (
-              <ol className="space-y-2 text-sm">
-                {permission.history.map((event) => (
-                  <li key={event.id}>
-                    <p className="text-fg">{formatEventType(event.event_type)}</p>
-                    <p className="text-xs text-fg-muted">{formatDateTime(event.created_at)}</p>
-                  </li>
-                ))}
-              </ol>
-            )}
+            <HistoryList events={permission.history} label="Permission history" />
           </Card>
         </div>
       </div>
