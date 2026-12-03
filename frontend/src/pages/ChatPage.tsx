@@ -126,13 +126,16 @@ function Conversation({ sessionId }: { sessionId: string }) {
       reply_to_clarification: openClarification ? replyToClarification : null,
     };
     setNotice(null);
+    // The question shows in the conversation straight away; the box is cleared now and refilled if sending fails.
+    const fromBox = text === draft;
+    if (fromBox) setDraft("");
     void send
       .mutateAsync(body)
       .then(() => {
-        setDraft("");
         setReplyToClarification(true);
       })
       .catch((error: unknown) => {
+        if (fromBox) setDraft((current) => (current === "" ? text : current));
         if (error instanceof ApiError && error.code === "CHAT_SESSION_BUSY") {
           setNotice("The assistant is still answering your previous question. Wait for it to finish or cancel it.");
         }

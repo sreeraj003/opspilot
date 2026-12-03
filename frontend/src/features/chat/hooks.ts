@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useApiClient } from "@/hooks/useApiClient";
@@ -142,14 +142,79 @@ export function newClientMessageId(): string {
   return random.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64).padEnd(8, "0");
 }
 
+/** Id of the stand-in shown for a question until the server has stored it. */
+export const OPTIMISTIC_PREFIX = "sending-";
+
+type MessagePages = InfiniteData<MessagePage, number | undefined>;
+
+/** Replaces messages in the newest page: drops ``remove`` ids, then appends ``add`` (unless already listed). */
+function patchNewestPage(data: MessagePages | undefined, remove: string[], add: ChatMessage[]): MessagePages | undefined {
+  if (!data || data.pages.length === 0) {
+    return add.length ? { pages: [{ items: add, has_more: false }], pageParams: [undefined] } : data;
+  }
+  const [newest, ...older] = data.pages;
+  const kept = newest!.items.filter((m) => !remove.includes(m.id));
+  const known = new Set(kept.map((m) => m.id));
+  return { ...data, pages: [{ ...newest!, items: [...kept, ...add.filter((m) => !known.has(m.id))] }, ...older] };
+}
+
+function optimisticQuestion(sessionId: string, body: SendMessageRequest, sequence: number): ChatMessage {
+  const now = new Date().toISOString();
+  return {
+    id: `${OPTIMISTIC_PREFIX}${body.client_message_id ?? now}`,
+    session_id: sessionId,
+    role: "user",
+    content: body.message,
+    message_type: "text",
+    status: "completed",
+    sequence_number: sequence,
+    parent_message_id: null,
+    stage: null,
+    failure_category: null,
+    correlation_id: null,
+    created_at: now,
+    updated_at: now,
+    completed_at: now,
+    clarification: null,
+    interpreted_question: null,
+    follow_up: false,
+    execution_id: null,
+    answer_id: null,
+    withheld: false,
+    actions: { can_cancel: false, can_retry: false, can_regenerate_answer: false },
+  };
+}
+
+/**
+ * Sends a question. The question appears in the conversation at once (before the server answers), and the
+ * stored question and its pending reply replace it as soon as the server returns them.
+ */
 export function useSendMessage(sessionId: string) {
   const client = useApiClient();
+  const queryClient = useQueryClient();
   const refresh = useRefresh();
+  const key = chatKeys.messages(sessionId);
   return useMutation({
     mutationFn: (body: SendMessageRequest) => api.sendMessage(client, sessionId, body),
-    onSuccess: () => refresh(sessionId),
+    onMutate: async (body) => {
+      await queryClient.cancelQueries({ queryKey: key });
+      const current = queryClient.getQueryData<MessagePages>(key);
+      const last = current?.pages[0]?.items.at(-1)?.sequence_number ?? 0;
+      const standIn = optimisticQuestion(sessionId, body, last + 1);
+      queryClient.setQueryData<MessagePages>(key, (data) => patchNewestPage(data, [], [standIn]));
+      return { standInId: standIn.id };
+    },
+    onSuccess: (sent, _body, context) => {
+      queryClient.setQueryData<MessagePages>(key, (data) =>
+        patchNewestPage(data, context ? [context.standInId] : [], [sent.user_message, sent.assistant_message]),
+      );
+      refresh(sessionId);
+    },
     // The server may have stored it (e.g. 409 busy): the list shows the truth either way.
-    onError: () => refresh(sessionId),
+    onError: (_error, _body, context) => {
+      if (context) queryClient.setQueryData<MessagePages>(key, (data) => patchNewestPage(data, [context.standInId], []));
+      refresh(sessionId);
+    },
   });
 }
 

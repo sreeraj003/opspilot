@@ -39,7 +39,9 @@ _SQL_STATEMENT = [
 # Code, templates, markup and tool or prompt-control instructions.
 _CODE_AND_TOOLS = [
     # SQL function-call syntax: the model describes aggregations with the "aggregation" field instead.
-    r"\b(sum|count|avg|min|max|coalesce|cast|concat|substring|date_trunc|extract|round|nullif)\s*\(",
+    # A plain number in brackets after a space ("order count (300)") is prose, not a call; "count(300)" is not.
+    r"\b(sum|count|avg|min|max|coalesce|cast|concat|substring|date_trunc|extract|round|nullif)"
+    r"(\(|\s+\((?![\s\d.,%$€£₹+\-]*\)))",
     r"__\w+__",
     r"\b(eval|exec|compile|getattr|setattr)\s*\(",
     r"\bimport\s+[a-z_][\w.]*",

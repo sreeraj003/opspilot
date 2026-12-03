@@ -524,9 +524,12 @@ class ConversationOrchestrator:
         except SQLAlchemyError:
             raise
         except Exception as exc:  # noqa: BLE001 - the execution result is kept; the answer can be regenerated
+            # The rollback expires every loaded row: read them again before the failure is recorded, or the
+            # first attribute access fails and the whole turn ends as "something went wrong".
             await self._session.rollback()
+            await self._reload(turn)
             logger.warning("Answer generation failed in a conversation", extra={
-                "event": "chat.answer_failed", "message_id": str(turn.message.id),
+                "event": "chat.answer_failed", "message_id": str(turn.message_id),
                 "error_type": type(exc).__name__})
             raise _Stop(Failure.ANSWER_GENERATION_FAILED, regenerate_answer=True) from exc
         turn.ids["answer_id"] = str(answer.answer_id)
