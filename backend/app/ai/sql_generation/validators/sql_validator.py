@@ -110,6 +110,9 @@ _SYSTEM_SCHEMAS = frozenset(
 )
 _NUMERIC = "number"
 _PLAIN_IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]*")
+_COLUMN_QUALIFICATION_MESSAGE = (
+    "Refer to columns as alias.column (or table.column when the table has no alias), never schema.table.column."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +185,8 @@ class PreliminarySQLValidator:
             return result
         self._split_quoted_qualified_names(statement)
         if not self._check_tables(statement, result):
+            return result
+        if not self._qualify_columns_by_alias(statement, result):
             return result
         qualified = self._qualify(statement, result)
         if qualified is None:
@@ -323,6 +328,33 @@ class PreliminarySQLValidator:
             if parts is not None:
                 column.set("db", _identifier(parts[0]))
                 column.set("table", _identifier(parts[1]))
+
+    def _qualify_columns_by_alias(self, statement: exp.Expression, result: PreliminaryResult) -> bool:
+        """``sales.orders.status`` -> ``o.status`` (or ``orders.status`` when the table has no alias).
+
+        The security guard accepts columns qualified by their table alias only, and models often write
+        ``schema.table.column``. Each such column is rewritten to the alias (or bare name) of the one table
+        in its own or an enclosing SELECT that it names; nothing else changes, so the guard still checks
+        every reference. A column that names no such table, or a table used twice, is left for the model.
+        """
+        ok = True
+        for column in list(statement.find_all(exp.Column)):
+            db = column.args.get("db")
+            if db is None:
+                continue
+            if column.args.get("catalog") is not None:
+                result.issues.append(SQLIssue("column_qualification", _COLUMN_QUALIFICATION_MESSAGE))
+                ok = False
+                continue
+            alias = _alias_for(column, db.name, column.table)
+            if alias is None:
+                result.issues.append(SQLIssue("column_qualification", _COLUMN_QUALIFICATION_MESSAGE))
+                ok = False
+                continue
+            column.set("db", None)
+            column.set("table", alias)
+        _dedupe(result)
+        return ok
 
     def _check_tables(self, statement: exp.Expression, result: PreliminaryResult) -> bool:
         cte_names = {cte.alias_or_name.lower() for cte in statement.find_all(exp.CTE)}
@@ -691,3 +723,27 @@ def _dedupe(result: PreliminaryResult) -> None:
             seen.add(key)
             unique.append(issue)
     result.issues = unique
+
+
+def _alias_for(column: exp.Column, db: str, table: str) -> exp.Identifier | None:
+    """The alias (or bare name), as written, of the table ``db.table`` in the nearest SELECT that reads it once."""
+    db, table = db.lower(), table.lower()
+    select = column.find_ancestor(exp.Select)
+    while select is not None:
+        sources: list[exp.Expression] = []
+        from_ = select.args.get("from_") or select.args.get("from")
+        if from_ is not None:
+            sources.append(from_.this)
+        sources.extend(join.this for join in select.args.get("joins") or [])
+        matches = [
+            s for s in sources
+            if isinstance(s, exp.Table) and s.db.lower() == db and s.name.lower() == table and not s.catalog
+        ]
+        if len(matches) == 1:
+            alias = matches[0].args.get("alias")
+            identifier = alias.this if isinstance(alias, exp.TableAlias) and alias.this else matches[0].this
+            return identifier.copy()
+        if matches:
+            return None  # the same table twice: the model must choose the alias
+        select = select.find_ancestor(exp.Select)
+    return None

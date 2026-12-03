@@ -48,6 +48,7 @@ from app.conversations.context.context_builder import BuiltContext, Conversation
 from app.conversations.context.follow_up import FollowUpDecision
 from app.conversations.orchestrators.services import PipelineServices
 from app.conversations.policies.limits import ChatLimits
+from app.conversations.policies.plain_reasons import plain_reason
 from app.conversations.policies.pipeline import (
     CANCELLABLE_STAGES,
     RETRYABLE_FAILURES,
@@ -442,8 +443,8 @@ class ConversationOrchestrator:
             raise _Stop(Failure.CONNECTOR_UNAVAILABLE)
         if category in ("schema_unavailable", "schema_changed"):
             raise _Stop(Failure.SCHEMA_UNAVAILABLE)
-        # Module 11's summary is written for the user and never names internal rules.
-        raise _Stop(Failure.SQL_REJECTED, view.summary or None)
+        # A plain-language reason by category; it never names internal rules, tables or columns.
+        raise _Stop(Failure.SQL_REJECTED, plain_reason(category))
 
     async def _enter_execution(self, turn: _Turn) -> None:
         """The last point a cancellation is honoured: after this the company API may be called.

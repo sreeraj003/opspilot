@@ -88,8 +88,9 @@ SAFE_MESSAGES: dict[Failure, str] = {
     Failure.SQL_REJECTED: "I stopped before looking this up because it didn't pass the safety checks. Try asking it a "
                           "different way.",
     Failure.APPROVAL_EXPIRED: "This took too long, so I didn't look it up. Please ask again.",
-    Failure.CONNECTOR_UNAVAILABLE: "I can't reach the company data right now. Please try again later or let your "
-                                   "administrator know.",
+    Failure.CONNECTOR_UNAVAILABLE: "I'm not connected to the company data yet, so I couldn't look this up. Ask "
+                                   "your administrator to switch the data connection on (Data sources, Connectors, "
+                                   "Activate).",
     Failure.EXECUTION_FAILED: "I couldn't get the data for this question. Please try again in a moment.",
     Failure.EXECUTION_OUTCOME_UNKNOWN: "The company data didn't respond in time, so I can't be sure the lookup "
                                        "finished. I haven't retried it automatically; ask again if you still need it.",
